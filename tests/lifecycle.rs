@@ -408,8 +408,8 @@ fn pin_survives_timeout_and_clears_on_dismissal() {
     let click_pin = || unsafe {
         let mut client = RECT::default();
         GetClientRect(hwnd, &mut client).unwrap();
-        let x = 406 * client.right / 452;
-        let y = 23 * client.bottom / 196;
+        let x = 382 * client.right / 452;
+        let y = 28 * client.bottom / 196;
         let point = LPARAM(((y << 16) | x) as isize);
         SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
         SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));

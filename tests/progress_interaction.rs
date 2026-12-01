@@ -286,12 +286,12 @@ fn shuffle_and_repeat_can_appear_and_disappear_independently() {
 
     flyout.set_can_shuffle(false);
     click(136.0);
-    click(272.0);
+    click(286.0);
     assert_eq!((shuffle.get(), repeat.get()), (1, 2));
 
     flyout.set_can_shuffle(true);
     flyout.set_repeat_mode(RepeatState::Unavailable);
-    click(150.0);
+    click(136.0);
     click(286.0);
     assert_eq!((shuffle.get(), repeat.get()), (2, 2));
 }

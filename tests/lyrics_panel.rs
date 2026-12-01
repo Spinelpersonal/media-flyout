@@ -33,7 +33,7 @@ fn opens_from_the_flyout_highlights_individual_words_and_scrolls_plain_lyrics() 
     });
     flyout.show().unwrap();
     let click = || {
-        let position = LogicalPosition::new(370., 24.);
+        let position = LogicalPosition::new(334., 28.);
         window.dispatch_event(WindowEvent::PointerPressed {
             position,
             button: PointerEventButton::Left,

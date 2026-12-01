@@ -8,6 +8,7 @@ export global Palette {
     out property <color> text: light ? #202632 : #f4f3f7;
     out property <color> secondary: light ? #505b68 : #c1c0cb;
     out property <color> muted: light ? #677280 : #858593;
+    out property <color> warning: light ? #7a4e08 : #e8c79b;
     in-out property <color> accent: #abb2b7;
     in-out property <color> on-accent: black;
     in-out property <color> accent-text: #abb2b7;
@@ -40,15 +41,35 @@ component ActionButton inherits Rectangle {
     border-color: Palette.text;
 }
 
+component HeaderButton inherits ActionButton {
+    in property <string> glyph;
+    in property <length> glyph-size: 14px;
+    in property <bool> active: false;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: active ? Palette.accent : self.pressed ? Palette.pressed : self.hovered && self.enabled ? Palette.hover : transparent;
+    border-width: self.focused ? 2px : 0px;
+    border-color: active ? Palette.on-accent : Palette.text;
+    Text {
+        text: root.glyph;
+        font-family: "Segoe MDL2 Assets";
+        font-size: root.glyph-size;
+        color: !root.enabled ? Palette.muted : root.active ? Palette.on-accent : Palette.secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 component TransportButton inherits ActionButton {
     in property <string> glyph;
     in property <bool> primary: false;
     width: primary ? 44px : 36px;
     height: primary ? 44px : 36px;
     border-radius: 22px;
-    background: !self.enabled ? Palette.elevated : primary ? Palette.accent : (self.pressed ? Palette.pressed : self.hovered ? Palette.hover : transparent);
-    border-width: self.focused ? 3px : self.enabled && primary ? (self.pressed ? 3px : 1px) : 0px;
-    border-color: self.focused ? (primary ? Palette.on-accent : Palette.text) : self.hovered || self.pressed ? Palette.on-accent : Palette.accent-text;
+    background: !self.enabled ? transparent : primary ? (self.pressed ? Palette.accent.darker(0.12) : self.hovered ? Palette.accent.brighter(0.08) : Palette.accent) : (self.pressed ? Palette.pressed : self.hovered ? Palette.hover : transparent);
+    border-width: self.focused ? 3px : self.primary && self.enabled ? 1px : 0px;
+    border-color: self.focused ? (self.primary ? Palette.on-accent : Palette.text) : Palette.accent-text;
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
@@ -72,8 +93,8 @@ component PlaybackModeButton inherits ActionButton {
     Text {
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
-        font-size: 14px;
-        color: root.active ? Palette.on-accent : Palette.accent-text;
+        font-size: 15px;
+        color: root.active ? Palette.on-accent : root.hovered ? Palette.text : Palette.secondary;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -114,7 +135,6 @@ export component Flyout inherits Window {
     in property <bool> can-shuffle;
     in property <bool> shuffling;
     in property <RepeatState> repeat-mode;
-    private property <bool> has-playback-modes: can-shuffle || repeat-mode != RepeatState.unavailable;
     callback toggle-shuffle;
     callback cycle-repeat;
     in property <bool> has-timeline;
@@ -178,44 +198,39 @@ export component Flyout inherits Window {
             x: 20px; y: 20px; width: 106px; height: 106px;
             border-radius: 10px;
             clip: true;
-            background: #2a3038;
+            background: Palette.elevated;
             if root.has-artwork: Image { source: root.artwork; image-fit: cover; width: 100%; height: 100%; }
             if !root.has-artwork: Text {
                 text: "\u{e8d6}";
                 font-family: "Segoe MDL2 Assets";
-                font-size: 36px;
-                color: #a1a7ab;
+                font-size: 34px;
+                color: Palette.secondary;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
         }
 
         Text {
-            x: 146px; y: 20px; width: root.lyrics-available || root.lyrics-open ? 166px : 224px; height: 15px;
-            text: root.source; color: Palette.accent-text; font-size: 10px; font-weight: 600;
+            x: 146px; y: 44px; width: 286px; height: 26px;
+            text: root.track-title; color: Palette.text; font-size: 20px; font-weight: 600;
             overflow: elide; wrap: no-wrap;
         }
         Text {
-            x: 146px; y: 43px; width: 286px; height: 26px;
-            text: root.track-title; color: Palette.text; font-size: 19px; font-weight: 600;
-            overflow: elide; wrap: no-wrap;
-        }
-        Text {
-            x: 146px; y: 75px; width: 286px; height: 20px;
+            x: 146px; y: 73px; width: 286px; height: 18px;
             text: root.artist; color: Palette.secondary; font-size: 13px;
             overflow: elide; wrap: no-wrap;
         }
-        Text {
-            x: 146px; y: 95px; width: 286px; height: 15px;
+        if root.album != "" && root.album != root.track-title: Text {
+            x: 146px; y: 92px; width: 286px; height: 15px;
             text: root.album; color: Palette.muted; font-size: 11px;
             overflow: elide; wrap: no-wrap;
         }
         Text {
-            x: 146px; y: 110px; width: 66px; height: 22px;
+            x: 146px; y: 109px; width: 66px; height: 22px;
             text: "App volume"; font-size: 11px; color: Palette.secondary; vertical-alignment: center;
         }
         ActionButton {
-            x: 212px; y: 110px; width: 24px; height: 22px; border-radius: 4px;
+            x: 212px; y: 109px; width: 24px; height: 22px; border-radius: 4px;
             enabled: root.volume-available && !root.session-menu;
             keyboard: root.keyboard-mode;
             label: root.app-muted ? "Unmute application" : "Mute application";
@@ -229,7 +244,7 @@ export component Flyout inherits Window {
             clicked => { root.toggle-mute(); }
         }
         Rectangle {
-            x: 240px; y: 110px; width: 146px; height: 22px; border-radius: 4px;
+            x: 240px; y: 109px; width: 146px; height: 22px; border-radius: 4px;
             background: transparent;
             border-color: Palette.text;
             border-width: volume-keys.enabled && volume-keys.has-focus ? 2px : 0px;
@@ -283,17 +298,17 @@ export component Flyout inherits Window {
             }
         }
         Text {
-            x: 391px; y: 110px; width: 41px; height: 22px;
+            x: 391px; y: 109px; width: 41px; height: 22px;
             text: root.volume-available ? "\{root.displayed-volume}%" : "—";
             font-size: 11px; color: Palette.muted; vertical-alignment: center;
             horizontal-alignment: right;
         }
         HorizontalLayout {
-            x: root.has-playback-modes ? 122px : 146px;
-            y: 131px;
-            width: root.has-playback-modes ? 178px : 142px;
+            x: 122px;
+            y: 133px;
+            width: 178px;
             height: 44px;
-            spacing: root.has-playback-modes ? 2px : 10px;
+            spacing: 2px;
             alignment: center;
             if root.can-shuffle: PlaybackModeButton {
                 keyboard: root.keyboard-mode;
@@ -302,6 +317,7 @@ export component Flyout inherits Window {
                 active: root.shuffling;
                 clicked => { root.toggle-shuffle(); }
             }
+            if !root.can-shuffle: Rectangle { width: 26px; height: 26px; }
             TransportButton { keyboard: root.keyboard-mode; glyph: "\u{e892}"; label: "Previous track"; enabled: root.can-previous; clicked => { root.previous(); } }
             TransportButton { keyboard: root.keyboard-mode; glyph: root.playing ? "\u{e769}" : "\u{e768}"; label: root.playing ? "Pause" : "Play"; primary: true; enabled: root.can-toggle; clicked => { root.toggle-playback(); } }
             TransportButton { keyboard: root.keyboard-mode; glyph: "\u{e893}"; label: "Next track"; enabled: root.can-next; clicked => { root.next(); } }
@@ -312,55 +328,52 @@ export component Flyout inherits Window {
                 active: root.repeat-mode != RepeatState.off;
                 clicked => { root.cycle-repeat(); }
             }
-        }
-        Text {
-            x: 20px; y: 143px; width: 106px; height: 16px;
-            text: root.playing ? "PLAYING" : root.can-toggle ? "PAUSED" : "READY";
-            color: Palette.muted; font-size: 9px; horizontal-alignment: center;
+            if root.repeat-mode == RepeatState.unavailable: Rectangle { width: 26px; height: 26px; }
         }
         for level[index] in root.spectrum: Rectangle {
             x: 25px + index * 4px; y: 178px - self.height;
             width: 3px; height: level * 1px; border-radius: 1px;
             background: Palette.accent-text;
         }
-        ActionButton {
-            x: parent.width - 58px; y: 12px; width: 24px; height: 22px;
+        HeaderButton {
+            x: 368px; y: 14px;
             keyboard: root.keyboard-mode;
             label: root.pinned ? "Unpin flyout" : "Pin flyout";
             accessible-checkable: true;
             accessible-checked: root.pinned;
-            border-radius: 5px;
-            background: root.pinned ? Palette.accent : self.pressed ? Palette.pressed : self.hovered ? Palette.hover : transparent;
-            Text {
-                text: root.pinned ? "\u{e77a}" : "\u{e718}";
-                font-family: "Segoe MDL2 Assets"; font-size: 13px;
-                color: root.pinned ? Palette.on-accent : Palette.secondary;
-                horizontal-alignment: center; vertical-alignment: center;
-            }
+            glyph: root.pinned ? "\u{e77a}" : "\u{e718}";
+            active: root.pinned;
             clicked => { root.toggle-pin(); }
         }
-        ActionButton {
-            x: parent.width - 32px; y: 12px; width: 20px; height: 20px;
+        HeaderButton {
+            x: 404px; y: 14px;
+            glyph-size: 11px;
             keyboard: root.keyboard-mode;
             label: "Close";
-            border-radius: 5px;
-            background: self.hovered ? Palette.hover : transparent;
-            Text { text: "\u{e711}"; font-family: "Segoe MDL2 Assets"; font-size: 9px; color: Palette.muted; horizontal-alignment: center; vertical-alignment: center; }
+            glyph: "\u{e711}";
             clicked => { root.dismiss(); }
         }
         if root.status != "": Text {
             x: root.has-timeline ? 20px : 302px;
-            y: root.has-timeline ? 178px : 134px;
-            width: root.has-timeline ? 412px : 130px;
-            height: root.has-timeline ? 14px : 40px;
-            text: root.status; color: #dcbb8a; font-size: 10px; wrap: word-wrap;
-            overflow: elide;
+            y: root.has-timeline ? 178px : 132px;
+            width: 12px; height: 14px;
+            text: "\u{e7ba}";
+            font-family: "Segoe MDL2 Assets"; font-size: 10px;
+            color: Palette.warning; vertical-alignment: center;
+        }
+        if root.status != "": Text {
+            x: root.has-timeline ? 34px : 316px;
+            y: root.has-timeline ? 178px : 132px;
+            width: root.has-timeline ? 398px : 116px;
+            height: root.has-timeline ? 15px : 44px;
+            text: root.status; color: Palette.warning; font-size: 11px; wrap: word-wrap;
+            overflow: elide; max-lines: root.has-timeline ? 1 : 3;
         }
         if root.has-timeline: Rectangle {
-            x: 304px; y: 142px; width: 128px; height: 36px;
+            x: 304px; y: 137px; width: 128px; height: 36px;
             background: transparent;
-            Text { x: 0px; y: 0px; width: parent.width / 2; height: 14px; text: root.elapsed; font-size: 10px; color: Palette.muted; horizontal-alignment: left; }
-            Text { x: parent.width / 2; y: 0px; width: parent.width / 2; height: 14px; text: root.duration; font-size: 10px; color: Palette.muted; horizontal-alignment: right; }
+            Text { x: 0px; y: 0px; width: parent.width / 2; height: 14px; text: root.elapsed; font-size: 11px; color: Palette.muted; horizontal-alignment: left; }
+            Text { x: parent.width / 2; y: 0px; width: parent.width / 2; height: 14px; text: root.duration; font-size: 11px; color: Palette.muted; horizontal-alignment: right; }
             Rectangle {
                 x: 0px; y: 16px; height: 20px; width: parent.width;
                 background: transparent;
@@ -379,14 +392,14 @@ export component Flyout inherits Window {
                 }
                 Rectangle {
                     x: 0px; y: (parent.height - self.height) / 2;
-                    height: root.can-seek && (seek-touch.has-hover || root.seeking) ? 4px : 2px;
+                    height: root.can-seek && (seek-touch.has-hover || root.seeking) ? 5px : 3px;
                     width: parent.width; border-radius: 2px; background: Palette.border;
                     Rectangle { x: 0px; y: 0px; height: parent.height; width: parent.width * root.progress; border-radius: 2px; background: Palette.accent-text; }
                 }
                 if root.can-seek && (seek-touch.has-hover || root.seeking): Rectangle {
                     x: max(0px, min(parent.width - self.width, parent.width * root.progress - self.width / 2));
                     y: (parent.height - self.height) / 2;
-                    width: 10px; height: 10px; border-radius: 5px;
+                    width: 11px; height: 11px; border-radius: 6px;
                     background: Palette.accent-text;
                 }
                 seek-touch := TouchArea {
@@ -414,14 +427,40 @@ export component Flyout inherits Window {
         }
 
         Rectangle {
-            x: 140px; y: 12px; width: root.lyrics-available || root.lyrics-open ? 190px : 254px; height: 28px;
-            background: transparent;
-            border-radius: 5px;
+            x: 146px; y: 14px; width: 156px; height: 28px;
+            background: source-touch.has-hover || root.session-menu ? Palette.hover : transparent;
+            border-radius: 6px;
             border-width: root.keyboard-mode && source-keys.has-focus && !root.session-menu ? 2px : 0px;
             border-color: Palette.text;
             accessible-role: button;
             accessible-label: "Select media session";
             accessible-action-default => { root.toggle-menu(); }
+            Rectangle {
+                x: 10px; y: 11px; width: 6px; height: 6px; border-radius: 3px;
+                background: root.playing ? Palette.secondary : Palette.muted;
+            }
+            Text {
+                x: 22px; y: 0px;
+                width: parent.width - 22px - (root.session-labels.length > 1 ? 44px : 24px);
+                height: parent.height;
+                text: root.source; color: Palette.secondary; font-size: 11px; font-weight: 600;
+                overflow: elide; wrap: no-wrap; vertical-alignment: center;
+            }
+            if root.session-labels.length > 1: Rectangle {
+                x: parent.width - 40px; y: 7px; width: 20px; height: 14px;
+                border-radius: 7px; background: Palette.pressed;
+                Text {
+                    text: "+\{root.session-labels.length - 1}";
+                    font-size: 9px; color: Palette.secondary;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+            Text {
+                x: parent.width - 18px; y: 0px; width: 12px; height: parent.height;
+                text: root.session-menu ? "\u{e70e}" : "\u{e70d}";
+                font-family: "Segoe MDL2 Assets"; font-size: 10px; color: Palette.secondary;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
             source-keys := FocusScope {
                 enabled: root.keyboard-mode;
                 key-pressed(event) => {
@@ -444,17 +483,23 @@ export component Flyout inherits Window {
                     return reject;
                 }
             }
-            Text { x: parent.width - 14px; width: 12px; text: "\u{e70d}"; font-family: "Segoe MDL2 Assets"; font-size: 9px; color: Palette.accent-text; vertical-alignment: center; }
-            TouchArea { clicked => { root.toggle-menu(); } }
+            source-touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-menu(); } }
         }
         if root.lyrics-available || root.lyrics-open: ActionButton {
-            x: 338px; y: 13px; width: 52px; height: 24px;
-            border-radius: 5px;
+            x: 308px; y: 14px; width: 52px; height: 28px;
+            border-radius: 6px;
             keyboard: root.keyboard-mode;
             background: self.hovered || root.lyrics-open ? Palette.elevated : transparent;
+            border-width: self.focused ? 2px : root.lyrics-open ? 1px : 0px;
+            border-color: self.focused ? Palette.text : Palette.border;
             label: root.lyrics-open ? "Hide lyrics" : "Show lyrics";
             clicked => { root.toggle-lyrics(); }
-            Text { text: "Lyrics"; color: Palette.accent-text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+            Text {
+                text: "Lyrics";
+                color: root.lyrics-open ? Palette.text : parent.hovered ? Palette.text : Palette.secondary;
+                font-size: 11px;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
         }
         if root.lyrics-open: Rectangle {
             x: 20px; y: 195px; width: parent.width - 40px; height: parent.height - self.y - 14px;
@@ -482,7 +527,8 @@ export component Flyout inherits Window {
             }
         }
         if root.session-menu: Rectangle {
-            x: 12px; y: 40px; width: parent.width - 24px; height: 144px;
+            x: 12px; y: 42px; width: parent.width - 24px;
+            height: min(144px, root.session-labels.length * 34px + 8px);
             border-radius: 10px; border-width: 1px; border-color: Palette.border;
             background: Palette.elevated;
             clip: true;
@@ -504,8 +550,19 @@ export component Flyout inherits Window {
                     border-width: root.keyboard-mode && index == root.active-row ? 2px : 0px;
                     border-color: Palette.text;
                     background: row-touch.has-hover ? Palette.hover : index == root.selected-session ? Palette.pressed : transparent;
-                    Text { x: 12px; width: parent.width - 24px; text: label; font-size: 12px; color: index == root.selected-session ? Palette.accent-text : Palette.text; vertical-alignment: center; overflow: elide; wrap: no-wrap; }
-                    row-touch := TouchArea { clicked => { root.session-menu = false; root.select-session(index); } }
+                    if index == root.selected-session: Text {
+                        x: 10px; y: 0px; width: 14px; height: parent.height;
+                        text: "\u{e73e}";
+                        font-family: "Segoe MDL2 Assets"; font-size: 10px;
+                        color: Palette.secondary; vertical-alignment: center;
+                    }
+                    Text {
+                        x: 28px; width: parent.width - 40px;
+                        text: label; font-size: 12px;
+                        color: Palette.text;
+                        vertical-alignment: center; overflow: elide; wrap: no-wrap;
+                    }
+                    row-touch := TouchArea { mouse-cursor: pointer; clicked => { root.session-menu = false; root.select-session(index); } }
                 }
             }
         }
@@ -572,7 +629,7 @@ export component TrackNotification inherits Window {
                 text: root.track-title;
                 color: Palette.text;
                 font-size: 15px;
-                font-weight: 650;
+                font-weight: 600;
                 overflow: elide;
             }
             if root.artist != "" : Text {
