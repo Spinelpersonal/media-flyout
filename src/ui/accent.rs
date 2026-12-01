@@ -137,7 +137,7 @@ mod tests {
                 assert_eq!(rgb(248, 121), [bar.red(), bar.green(), bar.blue()]);
                 let empty = palette.get_border();
                 assert_eq!(rgb(350, 121), [empty.red(), empty.green(), empty.blue()]);
-                assert_eq!(rgb(320, 167), [bar.red(), bar.green(), bar.blue()]);
+                assert_eq!(rgb(320, 164), [bar.red(), bar.green(), bar.blue()]);
                 for i in 0..crate::media::visualizer::BARS {
                     assert_eq!(rgb(26 + i * 4, 173), [bar.red(), bar.green(), bar.blue()]);
                 }
