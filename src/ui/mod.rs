@@ -19,6 +19,7 @@ use crate::{
 };
 
 mod accent;
+pub(crate) mod glass;
 mod lyrics;
 mod mixer;
 mod notification;
@@ -95,6 +96,15 @@ impl Controller {
     fn show(self: &Rc<Self>) {
         self.hide_notification();
         self.native.position_at_top();
+        if !self.flyout.window().is_visible() {
+            let mode = self.config.borrow().settings.glass;
+            let surface = self.flyout.global::<Palette>().get_surface();
+            let glass_active = mode.is_on()
+                && self
+                    .native
+                    .prepare_glass(mode, [surface.red(), surface.green(), surface.blue()]);
+            self.flyout.set_glass_active(glass_active);
+        }
         if let Err(error) = self.flyout.show() {
             self.tray.notify(&error.to_string());
             return;
@@ -299,13 +309,20 @@ impl Controller {
         }
     }
 
-    fn apply_theme(&self) {
-        let light = match self.config.borrow().settings.theme {
+    fn light_theme(&self) -> bool {
+        match self.config.borrow().settings.theme {
             Theme::Light => true,
             Theme::Dark => false,
             Theme::System => platform::system_light_theme(),
-        };
+        }
+    }
+
+    fn apply_theme(&self) {
+        let light = self.light_theme();
         self.flyout.global::<Palette>().set_light(light);
+        let glass_active =
+            self.config.borrow().settings.glass.is_on() && self.native.glass_active();
+        self.flyout.set_glass_active(glass_active);
         if let Some(popup) = self.notification.borrow().as_ref() {
             popup.set_theme(light, &self.config.borrow().settings);
         }

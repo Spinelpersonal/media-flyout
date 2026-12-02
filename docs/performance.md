@@ -29,6 +29,38 @@ counter has finite resolution. Fonts, artwork codecs, DPI, sessions, Windows
 versions, antivirus, and build settings can change the results. Memory is not
 artificially trimmed with `EmptyWorkingSet`.
 
+## Glass background measurement
+
+Measured on 2026-12-02 on the same machine and release profile as above (Windows
+`10.0.26300.0`, eight logical processors, 150% display scaling, Rust 1.99.1,
+Slint 1.18.1, MSVC x64 release). A single 1280×800 display was used and no media
+session was active. Each row used ten one-second hidden samples before the first
+show and twenty one-second visible samples after a five-second warm-up. Progress
+was enabled and auto-dismiss/outside-click dismissal were disabled. The
+implementation emitted no capture warnings.
+
+| Glass | Hidden total working set | Hidden private working set | Visible total working set | Visible private working set |
+| --- | ---: | ---: | ---: | ---: |
+| off | 19.84 MiB | 1.93 MiB | 22.59 MiB | 2.81 MiB |
+| frosted | 19.83 MiB | 1.93 MiB | 28.04 MiB | 4.43 MiB |
+| liquid | 19.82 MiB | 1.91 MiB | 28.59 MiB | 4.98 MiB |
+
+Total working set is `WorkingSet64`. Private working set comes from the
+`\Process V2(*)\Working Set - Private` performance counter, which matches Task
+Manager's default Memory column. Hidden rows are nearly identical because the
+snapshot, blurred image, composited layer, and UI layer are released on
+dismissal; only the small liquid rim cache is retained. The hidden samples were
+taken before the first show, so they do not include allocator pages that the
+process keeps resident after a glass layer has been freed; in a later spot check
+those retained pages left liquid at roughly 4.5 MiB above the off baseline.
+While visible, frosted
+adds about 5.5 MiB of total working set and 1.6 MiB of private working set;
+liquid adds about 6.0 MiB and 2.2 MiB. The larger total includes shared graphics
+pages touched by the one-time GDI capture, so private working set is the better
+measure of the app's own cost. The 22.59 MiB off/visible figure is lower than the
+25.73 MiB recorded above because no artwork or playback metadata was active in
+these samples. These are short, single-machine samples.
+
 ## Reproduce with PowerShell
 
 Build with `cargo build --locked --release`, then start the executable. Use an
@@ -54,9 +86,11 @@ settings, or exit from the tray / `--quit`, when finished.
 
 The script reads `WorkingSet64` (resident shared + private pages),
 `PrivateMemorySize64` (private committed bytes), and the change in
-`TotalProcessorTime`. It reports CPU both as a percentage of the whole machine
-and of one logical core. Private committed bytes are different from the private
-working set displayed by Task Manager's default Memory column.
+`TotalProcessorTime`. When the `Process V2` counter set is available, it also
+records `Working Set - Private`, the value Task Manager shows in its default
+Memory column, and writes it to the CSV as `WorkingSetPrivateMiB`; that column
+is empty when the counter is unavailable. It reports CPU both as a percentage
+of the whole machine and of one logical core.
 
 ## Windows tools
 

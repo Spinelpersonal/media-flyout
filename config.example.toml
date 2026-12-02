@@ -14,6 +14,9 @@ remember_preferred_app = false
 
 # dark, light, or system
 theme = "dark"
+# CPU-rendered backdrop blur: off, frosted, or liquid. The snapshot is taken
+# when the flyout opens and does not update while it stays open.
+glass = "off"
 # Media controls: default (neutral grey), artwork (dominant cover colour), or custom.
 control_color_mode = "artwork"
 # Used in custom mode. Enter six hexadecimal digits (#RRGGBB).

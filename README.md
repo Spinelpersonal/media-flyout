@@ -25,13 +25,18 @@ No account connection or Spotify Web API is required.
 - Shuffle and repeat appear for players that expose those controls and their state to Windows. Repeat cycles through off, all, and one.
 - Automatic selection of playing media, manual session switching, and saved app preferences.
 - Dark, light, and system themes; rounded corners; short optional transitions.
+- Optional CPU-rendered frosted or liquid-glass backdrop captured when the flyout opens.
 - Configurable shortcuts, screen position, monitor, margin, and dismissal behavior.
 - Native tray menu, single-instance operation, and opt-in Windows startup.
 
 The measured release used **22.94 MiB working set before first show** and
 **25.73 MiB while visible** on the development machine. Hidden sampled CPU use
-was about **0.01% of the machine**. See [measurement conditions and reproduction
-instructions](docs/performance.md); these results are not guarantees.
+was about **0.01% of the machine**. On the same machine with no active media
+session, the optional glass backgrounds added about **1.6 MiB (frosted)** or
+**2.2 MiB (liquid)** to the visible private working set; hidden use was
+unchanged because the snapshot and blur buffers are freed on dismissal. See
+[measurement conditions and reproduction instructions](docs/performance.md);
+these results are not guarantees.
 
 ## Tested applications
  - **Spotify**: Source shows up correctly as Spotify, everything works like it's supposed to.
@@ -145,6 +150,16 @@ to enter a hex colour such as `#2A9D8F`. Choose **Save** to apply it. Artwork
 colouring is selected initially and falls back to grey when a cover is unavailable.
 The flyout remembers your custom colour when you switch modes.
 
+Under **Glass background**, choose **Off** (default), **Frosted (snapshot)** for
+a blurred and tinted backdrop, or **Liquid glass (snapshot)** to add edge
+refraction and a rim highlight to the blurred backdrop. The backdrop is captured
+once when the flyout opens, so video or other moving content behind it is not
+live until the next show; pinning the flyout keeps that same frozen snapshot.
+Rendering is CPU-only, with no DWM acrylic or GPU path. If capture is unavailable,
+including protected or exclusive-full-screen content, the flyout falls back to
+its flat surface. High-contrast mode forces the setting off. Changes take effect
+on the next show.
+
 ```toml
 shortcut = "Ctrl+Space"
 position = "top-center"
@@ -153,6 +168,7 @@ margin = 20
 preferred_app = ""
 remember_preferred_app = false
 theme = "dark"
+glass = "off"
 control_color_mode = "artwork"
 custom_control_color = "#99A0A5"
 animations = true
@@ -175,6 +191,7 @@ autostart = false
 | `monitor` | `active` (foreground app), `cursor`, `primary` |
 | `margin` | 0–256 logical pixels inside the monitor's taskbar-aware work area |
 | `theme` | `dark`, `light`, `system` |
+| `glass` | `off` (default), `frosted`, `liquid`; frosted and liquid capture a snapshot when the flyout opens |
 | `control_color_mode` | `default`, `artwork`, `custom` |
 | `custom_control_color` | Six hexadecimal RGB digits, with an optional leading `#` |
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |
@@ -360,6 +377,10 @@ run explicitly on a suitable local machine.
 - Artwork over 8 MiB encoded, 8192 pixels in either dimension, or 16 million pixels
   is rejected. Missing/invalid artwork uses the built-in fallback.
 - The minimal native backend does not expose a Windows UI Automation tree.
+- The optional glass background is a one-time desktop snapshot. Moving video
+  behind the flyout is not live, including while pinned, and protected or
+  exclusive-full-screen content falls back to the flat surface. High-contrast
+  mode disables glass.
 - Windows security desktops and some exclusive full-screen applications can cover
   ordinary topmost tool windows. Builds are portable and unsigned.
 

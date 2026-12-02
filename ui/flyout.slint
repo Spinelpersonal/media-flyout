@@ -86,7 +86,8 @@ export component Flyout inherits Window {
     width: 452px;
     height: lyrics-open ? 340px : 196px;
     no-frame: true;
-    background: Palette.surface;
+    background: glass-active ? transparent : Palette.surface;
+    in property <bool> glass-active: false;
     default-font-family: "Segoe UI";
     in property <string> track-title: "Nothing playing";
     in property <string> artist: "Open a media player to get started";
@@ -172,7 +173,7 @@ export component Flyout inherits Window {
         border-radius: 16px;
         border-width: 1px;
         border-color: Palette.border;
-        background: Palette.surface;
+        background: root.glass-active ? transparent : Palette.surface;
 
         Rectangle {
             x: 20px; y: 20px; width: 106px; height: 106px;

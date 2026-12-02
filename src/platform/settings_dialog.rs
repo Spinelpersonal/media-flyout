@@ -1,7 +1,8 @@
 //! A modeless Windows settings dialog. Dialog units scale with the system font.
 use crate::{
     config::{
-        ControlColorMode, Monitor, Position, Settings, Theme, format_hex_color, parse_hex_color,
+        ControlColorMode, GlassMode, Monitor, Position, Settings, Theme, format_hex_color,
+        parse_hex_color,
     },
     hotkey::Shortcut,
 };
@@ -96,6 +97,22 @@ fn fields(s: &Settings) -> Vec<Field> {
                     Theme::Dark => 0,
                     Theme::Light => 1,
                     Theme::System => 2,
+                },
+            ),
+        ),
+        Field(
+            "glass",
+            "Glass background",
+            Choice(
+                &[
+                    ("Off", "off"),
+                    ("Frosted (snapshot)", "frosted"),
+                    ("Liquid glass (snapshot)", "liquid"),
+                ],
+                match s.glass {
+                    GlassMode::Off => 0,
+                    GlassMode::Frosted => 1,
+                    GlassMode::Liquid => 2,
                 },
             ),
         ),
@@ -232,6 +249,16 @@ fn template(fields: &[Field]) -> Vec<u32> {
                 }
             }
             *y += 20;
+            if *key == "glass" {
+                t.item(
+                    0xffff,
+                    LABEL,
+                    "Not live: snapshot is taken at open.",
+                    [x + 12, *y - 2, 220, 12],
+                    0,
+                );
+                *y += 14;
+            }
         }
     }
     let y = general_y.max(notification_y) + 6;

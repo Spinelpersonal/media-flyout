@@ -61,6 +61,30 @@ pub enum ControlColorMode {
     Custom,
 }
 
+/// Opt-in CPU-rendered backdrop treatment for the main flyout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassMode {
+    #[default]
+    Off,
+    Frosted,
+    Liquid,
+}
+
+impl GlassMode {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" => Some(Self::Off),
+            "frosted" => Some(Self::Frosted),
+            "liquid" => Some(Self::Liquid),
+            _ => None,
+        }
+    }
+
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+}
+
 pub const DEFAULT_CONTROL_COLOR: [u8; 3] = [153, 160, 165];
 
 pub(crate) fn parse_hex_color(text: &str) -> Result<[u8; 3], &'static str> {
@@ -89,6 +113,7 @@ pub struct Settings {
     pub preferred_app: Option<String>,
     pub remember_preferred_app: bool,
     pub theme: Theme,
+    pub glass: GlassMode,
     pub control_color_mode: ControlColorMode,
     pub custom_control_color: [u8; 3],
     pub autostart: bool,
@@ -114,6 +139,7 @@ impl Default for Settings {
             preferred_app: None,
             remember_preferred_app: false,
             theme: Theme::Dark,
+            glass: GlassMode::Off,
             control_color_mode: ControlColorMode::Artwork,
             custom_control_color: DEFAULT_CONTROL_COLOR,
             autostart: false,
@@ -323,6 +349,11 @@ fn parse(document: &DocumentMut) -> (Settings, Vec<String>) {
                 })
                 .map(|t| settings.theme = t)
                 .is_some(),
+            "glass" => value
+                .as_str()
+                .and_then(GlassMode::parse)
+                .map(|mode| settings.glass = mode)
+                .is_some(),
             "control_color_mode" => value
                 .as_str()
                 .and_then(|s| match s {
@@ -476,6 +507,34 @@ mod tests {
             assert!(parse_hex_color(invalid).is_err());
         }
     }
+    #[test]
+    fn glass_modes_parse_and_fall_back_per_field() {
+        let (default, warnings) = parse(&DocumentMut::new());
+        assert!(warnings.is_empty());
+        assert_eq!(default.glass, GlassMode::Off);
+        for (name, expected) in [
+            ("off", GlassMode::Off),
+            ("frosted", GlassMode::Frosted),
+            ("liquid", GlassMode::Liquid),
+        ] {
+            let (settings, warnings) = parse(&format!("glass = '{name}'").parse().unwrap());
+            assert!(warnings.is_empty());
+            assert_eq!(settings.glass, expected);
+        }
+        let (settings, warnings) = parse(
+            &"glass = 'mirror'\ntheme = 'light'\nshow_progress = false"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(settings.glass, GlassMode::Off);
+        assert_eq!(settings.theme, Theme::Light);
+        assert!(!settings.show_progress);
+        let (settings, warnings) = parse(&"glass = true".parse().unwrap());
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(settings.glass, GlassMode::Off);
+    }
+
     #[test]
     fn edits_preserve_comments_and_reject_malformed_files() {
         let path = std::env::temp_dir().join(format!(

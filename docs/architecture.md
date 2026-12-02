@@ -93,6 +93,15 @@ Slint rasterizes directly into a retained 32-bit BGR buffer through its public
 `ReusedBuffer` enables Slint's partial rasterization; Windows clips the presentation
 to the paint region. Software rendering is the only compiled renderer.
 
+With glass enabled, Slint renders into a separate premultiplied-alpha layer while
+the root surface stays transparent, and the UI layer is composited over an opaque
+CPU-blurred snapshot of the desktop. The snapshot is captured with `BitBlt`
+before the window is shown, downsampled, blurred, and tinted in physical pixels.
+Liquid mode adds a cached signed-distance displacement and rim table. The
+snapshot, blurred image, and UI layer are released on dismissal. There is no DWM
+acrylic, GPU compositor, or new rendering dependency, and high-contrast mode
+forces the flat surface.
+
 The event loop blocks in `GetMessage` when there is no work. It updates Slint's
 monotonic clock after waking, before callbacks schedule timers. Slint timers use
 the next required deadline, rather than a permanent frame timer. Hidden windows

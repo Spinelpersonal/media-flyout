@@ -25,10 +25,20 @@ use windows::{
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+            Controls::WM_MOUSELEAVE,
+            HiDpi::*,
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::*,
         },
     },
     core::w,
+};
+
+use super::capture;
+use crate::{
+    config::GlassMode,
+    ui::glass::{self, Pixel},
 };
 
 const PROXY_MESSAGE: u32 = WM_APP + 1;
@@ -46,6 +56,27 @@ struct Fade {
     from: u8,
     to: u8,
 }
+
+struct LiquidCache {
+    width: u16,
+    height: u16,
+    radius: u16,
+    strength: u16,
+    light: bool,
+    layers: glass::LiquidLayers,
+}
+
+struct GlassState {
+    blurred: glass::Blurred,
+    margin: f32,
+    style: glass::Style,
+    liquid: bool,
+    light: bool,
+}
+
+/// The lyrics panel can grow the window below its collapsed height. Capture
+/// this logical maximum once so resizing can reuse the same static snapshot.
+const GLASS_MAX_HEIGHT: f32 = 340.0;
 
 #[derive(Clone, Copy)]
 pub enum NativeEvent {
@@ -248,6 +279,20 @@ impl TargetPixel for Bgra {
     }
 }
 
+fn compose_ui(ui: &[PremultipliedRgbaColor], layer: &[Pixel], output: &mut [Bgra]) {
+    for ((pixel, top), base) in output.iter_mut().zip(ui).zip(layer) {
+        let inverse = 255 - u32::from(top.alpha);
+        let blend = |old: u8, new: u8| {
+            (u32::from(new) + (u32::from(old) * inverse + 127) / 255).min(255) as u8
+        };
+        *pixel = Bgra::from_rgb(
+            blend(base.r, top.red),
+            blend(base.g, top.green),
+            blend(base.b, top.blue),
+        );
+    }
+}
+
 pub struct NativeWindow {
     notification: bool,
     window: Window,
@@ -270,6 +315,13 @@ pub struct NativeWindow {
     animation_enabled: Cell<bool>,
     opacity: Cell<u8>,
     fade: Cell<Option<Fade>>,
+    glass_layer: RefCell<Option<Vec<Pixel>>>,
+    glass_state: RefCell<Option<GlassState>>,
+    glass_ui: RefCell<Vec<PremultipliedRgbaColor>>,
+    glass_cache: RefCell<Option<LiquidCache>>,
+    glass_active: Cell<bool>,
+    force_full_redraw: Cell<bool>,
+    glass_warned: Cell<bool>,
 }
 
 impl NativeWindow {
@@ -307,6 +359,13 @@ impl NativeWindow {
             animation_enabled: Cell::new(true),
             opacity: Cell::new(255),
             fade: Cell::new(None),
+            glass_layer: RefCell::default(),
+            glass_state: RefCell::default(),
+            glass_ui: RefCell::default(),
+            glass_cache: RefCell::default(),
+            glass_active: Cell::new(false),
+            force_full_redraw: Cell::new(false),
+            glass_warned: Cell::new(false),
         });
         // SAFETY: The registered procedure is valid for the process lifetime. The
         // stable Rc allocation outlives the HWND, and only its UI thread accesses it.
@@ -435,6 +494,168 @@ impl NativeWindow {
         if self.visible.get() {
             self.position_at_top();
         }
+        if !settings.glass.is_on() || high_contrast() {
+            self.clear_glass();
+        }
+    }
+
+    /// Capture, blur, and compose the backdrop for the next show.
+    ///
+    /// Called while the window is still hidden so the flyout cannot capture
+    /// itself. Returns false when the flat surface must be used instead.
+    pub fn prepare_glass(&self, mode: GlassMode, tint: [u8; 3]) -> bool {
+        if self.notification || !mode.is_on() || high_contrast() {
+            self.clear_glass();
+            return false;
+        }
+        self.release_glass_buffers();
+        if mode == GlassMode::Frosted {
+            *self.glass_cache.borrow_mut() = None;
+        }
+        let size = self.size.get();
+        let scale = self.window.scale_factor();
+        let margin = (16.0 * scale).round() as i32;
+        let mut rect = RECT::default();
+        // SAFETY: rect is an initialized output buffer for this live HWND.
+        if unsafe { GetWindowRect(self.hwnd.get(), &mut rect) }.is_err() {
+            return self.glass_failed("cannot read the flyout rectangle");
+        }
+        let width = size.width as usize;
+        let height = size.height as usize;
+        let capture_width = width.saturating_add(margin as usize * 2);
+        let capture_height = ((GLASS_MAX_HEIGHT * scale).round() as usize)
+            .max(height)
+            .saturating_add(margin as usize * 2);
+        let snapshot = match capture::capture(
+            rect.left - margin,
+            rect.top - margin,
+            capture_width,
+            capture_height,
+        ) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return self.glass_failed(&error),
+        };
+        let blurred = glass::blur_snapshot(&snapshot, capture_width, capture_height);
+        let light =
+            (u32::from(tint[0]) * 299 + u32::from(tint[1]) * 587 + u32::from(tint[2]) * 114) / 1000
+                > 128;
+        *self.glass_state.borrow_mut() = Some(GlassState {
+            blurred,
+            margin: margin as f32,
+            style: glass::Style {
+                tint,
+                tint_amount: if light { 0.64 } else { 0.72 },
+                chromatic: if mode == GlassMode::Liquid { 0.07 } else { 0.0 },
+            },
+            liquid: mode == GlassMode::Liquid,
+            light,
+        });
+        let Some(layer) = self.compose_glass_layer(width, height) else {
+            return self.glass_failed("cannot compose the glass layer");
+        };
+        *self.glass_layer.borrow_mut() = Some(layer);
+        let mut ui = self.glass_ui.borrow_mut();
+        ui.clear();
+        ui.resize(
+            width * height,
+            PremultipliedRgbaColor {
+                red: 0,
+                green: 0,
+                blue: 0,
+                alpha: 0,
+            },
+        );
+        drop(ui);
+        self.renderer
+            .set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+        self.glass_active.set(true);
+        self.force_full_redraw.set(false);
+        self.dirty.set(true);
+        true
+    }
+
+    /// Rebuild the composited layer from the retained blurred snapshot.
+    fn compose_glass_layer(&self, width: usize, height: usize) -> Option<Vec<Pixel>> {
+        let state = self.glass_state.borrow();
+        let state = state.as_ref()?;
+        if state.liquid {
+            let scale = self.window.scale_factor();
+            let radius = (16.0 * scale).round().max(1.0) as u16;
+            let strength = (6.0 * scale).round().max(1.0) as u16;
+            let mut cache = self.glass_cache.borrow_mut();
+            let stale = cache.as_ref().is_none_or(|cached| {
+                cached.width != width as u16
+                    || cached.height != height as u16
+                    || cached.radius != radius
+                    || cached.strength != strength
+                    || cached.light != state.light
+            });
+            if stale {
+                *cache = Some(LiquidCache {
+                    width: width as u16,
+                    height: height as u16,
+                    radius,
+                    strength,
+                    light: state.light,
+                    layers: glass::LiquidLayers {
+                        displacement: glass::displacement_table(
+                            width,
+                            height,
+                            f32::from(radius),
+                            f32::from(strength),
+                        ),
+                        rim: glass::rim_overlay(width, height, f32::from(radius), state.light),
+                    },
+                });
+            }
+            Some(glass::compose(
+                &state.blurred,
+                width,
+                height,
+                state.margin,
+                state.style,
+                cache.as_ref().map(|cached| &cached.layers),
+            ))
+        } else {
+            Some(glass::compose(
+                &state.blurred,
+                width,
+                height,
+                state.margin,
+                state.style,
+                None,
+            ))
+        }
+    }
+
+    pub fn clear_glass(&self) {
+        self.release_glass_buffers();
+        *self.glass_cache.borrow_mut() = None;
+    }
+
+    pub fn glass_active(&self) -> bool {
+        self.glass_active.get()
+    }
+
+    fn glass_failed(&self, error: &str) -> bool {
+        if !self.glass_warned.replace(true) {
+            eprintln!("Media Flyout: glass background unavailable: {error}");
+        }
+        self.release_glass_buffers();
+        false
+    }
+
+    fn release_glass_buffers(&self) {
+        let was_active = self.glass_active.replace(false);
+        *self.glass_layer.borrow_mut() = None;
+        *self.glass_state.borrow_mut() = None;
+        *self.glass_ui.borrow_mut() = Vec::new();
+        if was_active {
+            self.renderer
+                .set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            self.force_full_redraw.set(true);
+            self.dirty.set(true);
+        }
     }
 
     pub fn finish_transition(&self) {
@@ -452,6 +673,9 @@ impl NativeWindow {
                 255,
                 LWA_ALPHA,
             );
+        }
+        if !self.visible.get() {
+            self.release_glass_buffers();
         }
     }
 
@@ -579,6 +803,7 @@ impl NativeWindow {
 
     fn resize(&self, size: PhysicalSize) {
         let size = PhysicalSize::new(size.width.clamp(1, 4096), size.height.clamp(1, 4096));
+        let resized = size != self.size.get();
         // SAFETY: The HWND belongs to this thread. No activation is requested.
         unsafe {
             let _ = SetWindowPos(
@@ -592,6 +817,11 @@ impl NativeWindow {
             );
         }
         self.size.set(size);
+        if resized && self.glass_active.get() {
+            // The retained snapshot is taller than the collapsed window, so the
+            // layer is recomposed at the new size without another capture.
+            self.dirty.set(true);
+        }
         let scale = self.window.scale_factor();
         self.dispatch(WindowEvent::Resized {
             size: LogicalSize::new(size.width as f32 / scale, size.height as f32 / scale),
@@ -628,14 +858,60 @@ impl NativeWindow {
             let dc = BeginPaint(self.hwnd.get(), &mut paint);
             if self.visible.get() {
                 let size = self.size.get();
+                let width = size.width as usize;
+                let height = size.height as usize;
+                let length = width * height;
                 let mut pixels = self.pixels.borrow_mut();
-                let length = size.width as usize * size.height as usize;
-                if pixels.len() != length {
-                    pixels.resize(length, Bgra::default());
-                    self.dirty.set(true);
-                }
-                if self.dirty.replace(false) {
-                    self.renderer.render(&mut pixels, size.width as usize);
+                let glass = self.glass_active.get() && self.glass_layer.borrow().is_some();
+                if glass {
+                    let mut ui = self.glass_ui.borrow_mut();
+                    if ui.len() != length {
+                        ui.clear();
+                        ui.resize(
+                            length,
+                            PremultipliedRgbaColor {
+                                red: 0,
+                                green: 0,
+                                blue: 0,
+                                alpha: 0,
+                            },
+                        );
+                        self.dirty.set(true);
+                    }
+                    if self.dirty.replace(false) {
+                        self.renderer.render(ui.as_mut_slice(), width);
+                    }
+                    if pixels.len() != length {
+                        pixels.resize(length, Bgra::default());
+                    }
+                    let stale_layer = self
+                        .glass_layer
+                        .borrow()
+                        .as_ref()
+                        .is_none_or(|layer| layer.len() != length);
+                    if stale_layer && let Some(layer) = self.compose_glass_layer(width, height) {
+                        *self.glass_layer.borrow_mut() = Some(layer);
+                    }
+                    if let Some(layer) = self.glass_layer.borrow().as_deref() {
+                        compose_ui(&ui, layer, &mut pixels);
+                    }
+                } else {
+                    if pixels.len() != length {
+                        pixels.resize(length, Bgra::default());
+                        self.dirty.set(true);
+                    }
+                    let full = self.force_full_redraw.replace(false);
+                    if full {
+                        self.renderer
+                            .set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                    }
+                    if full || self.dirty.replace(false) {
+                        self.renderer.render(&mut pixels, width);
+                    }
+                    if full {
+                        self.renderer
+                            .set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+                    }
                 }
                 let bitmap = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
@@ -809,6 +1085,24 @@ impl WindowAdapter for NativeWindow {
             );
         }
     }
+}
+
+fn high_contrast() -> bool {
+    let mut info = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: SPI_GETHIGHCONTRAST writes one initialized HIGHCONTRASTW whose
+    // cbSize is supplied exactly; no pointers escape the call.
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            info.cbSize,
+            Some((&mut info as *mut HIGHCONTRASTW).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    result.is_ok() && info.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
 impl Drop for NativeWindow {
