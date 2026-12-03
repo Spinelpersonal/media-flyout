@@ -14,8 +14,8 @@ remember_preferred_app = false
 
 # dark, light, or system
 theme = "dark"
-# CPU-rendered backdrop blur: off or frosted. The snapshot is taken
-# when the flyout opens and does not update while it stays open.
+# Background: off or acrylic. Acrylic is a live blur drawn by Windows; it turns
+# off automatically when Windows transparency effects or high contrast are on.
 glass = "off"
 # Media controls: default (neutral grey), artwork (dominant cover colour), or custom.
 control_color_mode = "artwork"

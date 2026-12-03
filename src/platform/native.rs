@@ -23,7 +23,7 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Controls::WM_MOUSELEAVE,
@@ -32,14 +32,10 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::w,
+    core::{s, w},
 };
 
-use super::capture;
-use crate::{
-    config::GlassMode,
-    ui::glass::{self, Pixel},
-};
+use crate::config::GlassMode;
 
 const PROXY_MESSAGE: u32 = WM_APP + 1;
 const QUIT_MESSAGE: u32 = WM_APP + 2;
@@ -57,15 +53,68 @@ struct Fade {
     to: u8,
 }
 
-struct GlassState {
-    blurred: glass::Blurred,
-    margin: f32,
-    style: glass::Style,
+/// `ACCENT_DISABLED` and `ACCENT_ENABLE_ACRYLICBLURBEHIND` from the
+/// undocumented `ACCENT_STATE` enum used by `SetWindowCompositionAttribute`.
+const ACCENT_DISABLED: u32 = 0;
+const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+/// `WCA_ACCENT_POLICY` from the undocumented `WINDOWCOMPOSITIONATTRIB` enum.
+const WCA_ACCENT_POLICY: u32 = 19;
+
+#[repr(C)]
+struct AccentPolicy {
+    state: u32,
+    flags: u32,
+    /// Tint colour as `0xAABBGGRR`.
+    gradient_color: u32,
+    animation_id: u32,
 }
 
-/// The lyrics panel can grow the window below its collapsed height. Capture
-/// this logical maximum once so resizing can reuse the same static snapshot.
-const GLASS_MAX_HEIGHT: f32 = 340.0;
+#[repr(C)]
+struct CompositionAttributeData {
+    attribute: u32,
+    data: *mut std::ffi::c_void,
+    size: usize,
+}
+
+type SetWindowCompositionAttribute =
+    unsafe extern "system" fn(HWND, *mut CompositionAttributeData) -> windows::core::BOOL;
+
+/// Pack an RGB tint and its opacity into the accent policy's `0xAABBGGRR` colour.
+fn accent_color([red, green, blue]: [u8; 3], alpha: u8) -> u32 {
+    u32::from_le_bytes([red, green, blue, alpha])
+}
+
+/// Ask DWM to draw (or stop drawing) live acrylic behind the window.
+///
+/// This uses the undocumented but long-stable `SetWindowCompositionAttribute`
+/// accent policy. The documented `DWMWA_SYSTEMBACKDROP_TYPE` acrylic falls back
+/// to a flat colour for windows that never activate, which the flyout never does.
+fn set_accent(hwnd: HWND, state: u32, gradient_color: u32) -> bool {
+    // SAFETY: user32 is always loaded in a GUI process. The looked-up symbol has
+    // had this signature since Windows 7, and the attribute data points to a
+    // live, correctly sized AccentPolicy for the duration of the call.
+    unsafe {
+        let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else {
+            return false;
+        };
+        let Some(function) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
+            return false;
+        };
+        let function: SetWindowCompositionAttribute = std::mem::transmute(function);
+        let mut policy = AccentPolicy {
+            state,
+            flags: 0,
+            gradient_color,
+            animation_id: 0,
+        };
+        let mut data = CompositionAttributeData {
+            attribute: WCA_ACCENT_POLICY,
+            data: (&mut policy as *mut AccentPolicy).cast(),
+            size: std::mem::size_of::<AccentPolicy>(),
+        };
+        function(hwnd, &mut data).as_bool()
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum NativeEvent {
@@ -245,40 +294,34 @@ pub fn initialize() -> Result<Rc<BackendState>, Box<dyn std::error::Error>> {
     Ok(state)
 }
 
-/// Native 32-bit BGR pixels let GDI display Slint's retained buffer without a copy.
+/// Native 32-bit premultiplied BGRA pixels let GDI display Slint's retained
+/// buffer without a copy. DWM ignores the alpha byte unless acrylic is on, in
+/// which case transparent pixels reveal the live backdrop.
 #[repr(transparent)]
 #[derive(Clone, Copy, Default)]
 struct Bgra(u32);
 
 impl TargetPixel for Bgra {
     fn from_rgb(red: u8, green: u8, blue: u8) -> Self {
-        Self(u32::from_le_bytes([blue, green, red, 0]))
+        Self(u32::from_le_bytes([blue, green, red, 255]))
     }
     fn blend(&mut self, color: PremultipliedRgbaColor) {
-        let [blue, green, red, _] = self.0.to_le_bytes();
+        let [blue, green, red, alpha] = self.0.to_le_bytes();
         let inverse = 255 - u32::from(color.alpha);
         let blend = |old: u8, new: u8| {
             (u32::from(new) + (u32::from(old) * inverse + 127) / 255).min(255) as u8
         };
-        *self = Self::from_rgb(
-            blend(red, color.red),
-            blend(green, color.green),
+        self.0 = u32::from_le_bytes([
             blend(blue, color.blue),
-        );
+            blend(green, color.green),
+            blend(red, color.red),
+            blend(alpha, color.alpha),
+        ]);
     }
-}
-
-fn compose_ui(ui: &[PremultipliedRgbaColor], layer: &[Pixel], output: &mut [Bgra]) {
-    for ((pixel, top), base) in output.iter_mut().zip(ui).zip(layer) {
-        let inverse = 255 - u32::from(top.alpha);
-        let blend = |old: u8, new: u8| {
-            (u32::from(new) + (u32::from(old) * inverse + 127) / 255).min(255) as u8
-        };
-        *pixel = Bgra::from_rgb(
-            blend(base.r, top.red),
-            blend(base.g, top.green),
-            blend(base.b, top.blue),
-        );
+    /// Dirty regions start transparent so partial repaints over a transparent
+    /// window background do not accumulate old frames.
+    fn background() -> Self {
+        Self(0)
     }
 }
 
@@ -304,11 +347,7 @@ pub struct NativeWindow {
     animation_enabled: Cell<bool>,
     opacity: Cell<u8>,
     fade: Cell<Option<Fade>>,
-    glass_layer: RefCell<Option<Vec<Pixel>>>,
-    glass_state: RefCell<Option<GlassState>>,
-    glass_ui: RefCell<Vec<PremultipliedRgbaColor>>,
     glass_active: Cell<bool>,
-    force_full_redraw: Cell<bool>,
     glass_warned: Cell<bool>,
 }
 
@@ -347,11 +386,7 @@ impl NativeWindow {
             animation_enabled: Cell::new(true),
             opacity: Cell::new(255),
             fade: Cell::new(None),
-            glass_layer: RefCell::default(),
-            glass_state: RefCell::default(),
-            glass_ui: RefCell::default(),
             glass_active: Cell::new(false),
-            force_full_redraw: Cell::new(false),
             glass_warned: Cell::new(false),
         });
         // SAFETY: The registered procedure is valid for the process lifetime. The
@@ -486,115 +521,45 @@ impl NativeWindow {
         }
     }
 
-    /// Capture, blur, and compose the backdrop for the next show.
+    /// Turn live acrylic on behind the flyout, tinted with `tint` at `alpha`.
     ///
-    /// Called while the window is still hidden so the flyout cannot capture
-    /// itself. Returns false when the flat surface must be used instead.
-    pub fn prepare_glass(&self, mode: GlassMode, tint: [u8; 3]) -> bool {
-        if self.notification || !mode.is_on() || high_contrast() {
+    /// Returns false when the flat surface must be used instead: for the
+    /// notification popup, in high-contrast mode, when Windows transparency
+    /// effects are off, or when the composition call is unavailable.
+    pub fn set_glass(&self, mode: GlassMode, tint: [u8; 3], alpha: u8) -> bool {
+        if self.notification
+            || !mode.is_on()
+            || high_contrast()
+            || !super::settings::transparency_effects_enabled()
+        {
             self.clear_glass();
             return false;
         }
-        self.release_glass_buffers();
-        let size = self.size.get();
-        let scale = self.window.scale_factor();
-        let margin = (16.0 * scale).round() as i32;
-        let mut rect = RECT::default();
-        // SAFETY: rect is an initialized output buffer for this live HWND.
-        if unsafe { GetWindowRect(self.hwnd.get(), &mut rect) }.is_err() {
-            return self.glass_failed("cannot read the flyout rectangle");
-        }
-        let width = size.width as usize;
-        let height = size.height as usize;
-        let capture_width = width.saturating_add(margin as usize * 2);
-        let capture_height = ((GLASS_MAX_HEIGHT * scale).round() as usize)
-            .max(height)
-            .saturating_add(margin as usize * 2);
-        let snapshot = match capture::capture(
-            rect.left - margin,
-            rect.top - margin,
-            capture_width,
-            capture_height,
+        if !set_accent(
+            self.hwnd.get(),
+            ACCENT_ENABLE_ACRYLICBLURBEHIND,
+            accent_color(tint, alpha),
         ) {
-            Ok(snapshot) => snapshot,
-            Err(error) => return self.glass_failed(&error),
-        };
-        let blurred = glass::blur_snapshot(&snapshot, capture_width, capture_height);
-        let light =
-            (u32::from(tint[0]) * 299 + u32::from(tint[1]) * 587 + u32::from(tint[2]) * 114) / 1000
-                > 128;
-        *self.glass_state.borrow_mut() = Some(GlassState {
-            blurred,
-            margin: margin as f32,
-            style: glass::Style {
-                tint,
-                tint_amount: if light { 0.64 } else { 0.72 },
-            },
-        });
-        let Some(layer) = self.compose_glass_layer(width, height) else {
-            return self.glass_failed("cannot compose the glass layer");
-        };
-        *self.glass_layer.borrow_mut() = Some(layer);
-        let mut ui = self.glass_ui.borrow_mut();
-        ui.clear();
-        ui.resize(
-            width * height,
-            PremultipliedRgbaColor {
-                red: 0,
-                green: 0,
-                blue: 0,
-                alpha: 0,
-            },
-        );
-        drop(ui);
-        self.renderer
-            .set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            if !self.glass_warned.replace(true) {
+                eprintln!("Media Flyout: acrylic background unavailable");
+            }
+            self.clear_glass();
+            return false;
+        }
         self.glass_active.set(true);
-        self.force_full_redraw.set(false);
-        self.dirty.set(true);
+        self.request_redraw();
         true
     }
 
-    /// Rebuild the composited layer from the retained blurred snapshot.
-    fn compose_glass_layer(&self, width: usize, height: usize) -> Option<Vec<Pixel>> {
-        let state = self.glass_state.borrow();
-        let state = state.as_ref()?;
-        Some(glass::compose(
-            &state.blurred,
-            width,
-            height,
-            state.margin,
-            state.style,
-        ))
-    }
-
     pub fn clear_glass(&self) {
-        self.release_glass_buffers();
+        if self.glass_active.replace(false) {
+            set_accent(self.hwnd.get(), ACCENT_DISABLED, 0);
+            self.request_redraw();
+        }
     }
 
     pub fn glass_active(&self) -> bool {
         self.glass_active.get()
-    }
-
-    fn glass_failed(&self, error: &str) -> bool {
-        if !self.glass_warned.replace(true) {
-            eprintln!("Media Flyout: glass background unavailable: {error}");
-        }
-        self.release_glass_buffers();
-        false
-    }
-
-    fn release_glass_buffers(&self) {
-        let was_active = self.glass_active.replace(false);
-        *self.glass_layer.borrow_mut() = None;
-        *self.glass_state.borrow_mut() = None;
-        *self.glass_ui.borrow_mut() = Vec::new();
-        if was_active {
-            self.renderer
-                .set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
-            self.force_full_redraw.set(true);
-            self.dirty.set(true);
-        }
     }
 
     pub fn finish_transition(&self) {
@@ -612,9 +577,6 @@ impl NativeWindow {
                 255,
                 LWA_ALPHA,
             );
-        }
-        if !self.visible.get() {
-            self.release_glass_buffers();
         }
     }
 
@@ -742,7 +704,6 @@ impl NativeWindow {
 
     fn resize(&self, size: PhysicalSize) {
         let size = PhysicalSize::new(size.width.clamp(1, 4096), size.height.clamp(1, 4096));
-        let resized = size != self.size.get();
         // SAFETY: The HWND belongs to this thread. No activation is requested.
         unsafe {
             let _ = SetWindowPos(
@@ -756,11 +717,6 @@ impl NativeWindow {
             );
         }
         self.size.set(size);
-        if resized && self.glass_active.get() {
-            // The retained snapshot is taller than the collapsed window, so the
-            // layer is recomposed at the new size without another capture.
-            self.dirty.set(true);
-        }
         let scale = self.window.scale_factor();
         self.dispatch(WindowEvent::Resized {
             size: LogicalSize::new(size.width as f32 / scale, size.height as f32 / scale),
@@ -801,56 +757,12 @@ impl NativeWindow {
                 let height = size.height as usize;
                 let length = width * height;
                 let mut pixels = self.pixels.borrow_mut();
-                let glass = self.glass_active.get() && self.glass_layer.borrow().is_some();
-                if glass {
-                    let mut ui = self.glass_ui.borrow_mut();
-                    if ui.len() != length {
-                        ui.clear();
-                        ui.resize(
-                            length,
-                            PremultipliedRgbaColor {
-                                red: 0,
-                                green: 0,
-                                blue: 0,
-                                alpha: 0,
-                            },
-                        );
-                        self.dirty.set(true);
-                    }
-                    if self.dirty.replace(false) {
-                        self.renderer.render(ui.as_mut_slice(), width);
-                    }
-                    if pixels.len() != length {
-                        pixels.resize(length, Bgra::default());
-                    }
-                    let stale_layer = self
-                        .glass_layer
-                        .borrow()
-                        .as_ref()
-                        .is_none_or(|layer| layer.len() != length);
-                    if stale_layer && let Some(layer) = self.compose_glass_layer(width, height) {
-                        *self.glass_layer.borrow_mut() = Some(layer);
-                    }
-                    if let Some(layer) = self.glass_layer.borrow().as_deref() {
-                        compose_ui(&ui, layer, &mut pixels);
-                    }
-                } else {
-                    if pixels.len() != length {
-                        pixels.resize(length, Bgra::default());
-                        self.dirty.set(true);
-                    }
-                    let full = self.force_full_redraw.replace(false);
-                    if full {
-                        self.renderer
-                            .set_repaint_buffer_type(RepaintBufferType::NewBuffer);
-                    }
-                    if full || self.dirty.replace(false) {
-                        self.renderer.render(&mut pixels, width);
-                    }
-                    if full {
-                        self.renderer
-                            .set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
-                    }
+                if pixels.len() != length {
+                    pixels.resize(length, Bgra::default());
+                    self.dirty.set(true);
+                }
+                if self.dirty.replace(false) {
+                    self.renderer.render(&mut pixels, width);
                 }
                 let bitmap = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
@@ -1284,13 +1196,31 @@ mod tests {
             blue: 0,
             alpha: 128,
         });
-        assert_eq!(pixel.0.to_le_bytes(), [30, 40, 150, 0]);
+        assert_eq!(pixel.0.to_le_bytes(), [30, 40, 150, 255]);
         pixel.blend(PremultipliedRgbaColor {
             red: 1,
             green: 2,
             blue: 3,
             alpha: 255,
         });
-        assert_eq!(pixel.0.to_le_bytes(), [3, 2, 1, 0]);
+        assert_eq!(pixel.0.to_le_bytes(), [3, 2, 1, 255]);
+    }
+
+    #[test]
+    fn transparent_pixels_stay_premultiplied() {
+        let mut pixel = Bgra::background();
+        assert_eq!(pixel.0, 0);
+        pixel.blend(PremultipliedRgbaColor {
+            red: 50,
+            green: 40,
+            blue: 30,
+            alpha: 100,
+        });
+        assert_eq!(pixel.0.to_le_bytes(), [30, 40, 50, 100]);
+    }
+
+    #[test]
+    fn accent_color_is_abgr() {
+        assert_eq!(accent_color([0x11, 0x22, 0x33], 0x80), 0x8033_2211);
     }
 }

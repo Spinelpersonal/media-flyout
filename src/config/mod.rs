@@ -61,19 +61,21 @@ pub enum ControlColorMode {
     Custom,
 }
 
-/// Opt-in CPU-rendered backdrop treatment for the main flyout.
+/// Opt-in live acrylic backdrop for the main flyout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GlassMode {
     #[default]
     Off,
-    Frosted,
+    Acrylic,
 }
 
 impl GlassMode {
     fn parse(value: &str) -> Option<Self> {
         match value {
             "off" => Some(Self::Off),
-            "frosted" => Some(Self::Frosted),
+            // "frosted" was the earlier snapshot-based mode; keep existing
+            // configs working by upgrading them to live acrylic.
+            "acrylic" | "frosted" => Some(Self::Acrylic),
             _ => None,
         }
     }
@@ -510,7 +512,11 @@ mod tests {
         let (default, warnings) = parse(&DocumentMut::new());
         assert!(warnings.is_empty());
         assert_eq!(default.glass, GlassMode::Off);
-        for (name, expected) in [("off", GlassMode::Off), ("frosted", GlassMode::Frosted)] {
+        for (name, expected) in [
+            ("off", GlassMode::Off),
+            ("acrylic", GlassMode::Acrylic),
+            ("frosted", GlassMode::Acrylic),
+        ] {
             let (settings, warnings) = parse(&format!("glass = '{name}'").parse().unwrap());
             assert!(warnings.is_empty());
             assert_eq!(settings.glass, expected);

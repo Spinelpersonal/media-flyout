@@ -1,4 +1,3 @@
-mod capture;
 mod dialog;
 mod geometry;
 mod history_dialog;

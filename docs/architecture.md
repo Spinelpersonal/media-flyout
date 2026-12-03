@@ -93,13 +93,17 @@ Slint rasterizes directly into a retained 32-bit BGR buffer through its public
 `ReusedBuffer` enables Slint's partial rasterization; Windows clips the presentation
 to the paint region. Software rendering is the only compiled renderer.
 
-With glass enabled, Slint renders into a separate premultiplied-alpha layer while
-the root surface stays transparent, and the UI layer is composited over an opaque
-CPU-blurred snapshot of the desktop. The snapshot is captured with `BitBlt`
-before the window is shown, downsampled, blurred, and tinted in physical pixels.
-The snapshot, blurred image, and UI layer are released on dismissal. There is no DWM
-acrylic, GPU compositor, or new rendering dependency, and high-contrast mode
-forces the flat surface.
+The buffer holds premultiplied BGRA. With the acrylic background on, the window
+asks DWM for `ACCENT_ENABLE_ACRYLICBLURBEHIND` through
+`SetWindowCompositionAttribute`, with the theme surface colour as the accent tint.
+The Slint root and card then draw a transparent background. Slint clears dirty
+regions to transparent, so partial repaints still work. DWM composites the live
+blur under every pixel whose alpha is below 255. The app never reads screen
+pixels. The documented `DWMWA_SYSTEMBACKDROP_TYPE` acrylic is not used because
+DWM shows its flat fallback for windows that never activate, and the flyout is
+`WS_EX_NOACTIVATE`. The layered window keeps `LWA_ALPHA` for fades, and the
+rounded window region clips the blur. High-contrast mode and Windows'
+transparency-effects switch force the flat surface.
 
 The event loop blocks in `GetMessage` when there is no work. It updates Slint's
 monotonic clock after waking, before callbacks schedule timers. Slint timers use

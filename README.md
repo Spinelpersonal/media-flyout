@@ -25,16 +25,15 @@ No account connection or Spotify Web API is required.
 - Shuffle and repeat appear for players that expose those controls and their state to Windows. Repeat cycles through off, all, and one.
 - Automatic selection of playing media, manual session switching, and saved app preferences.
 - Dark, light, and system themes; rounded corners; short optional transitions.
-- Optional CPU-rendered frosted backdrop captured when the flyout opens.
+- Optional live acrylic background drawn by Windows behind the flyout.
 - Configurable shortcuts, screen position, monitor, margin, and dismissal behavior.
 - Native tray menu, single-instance operation, and opt-in Windows startup.
 
 The measured release used **22.94 MiB working set before first show** and
 **25.73 MiB while visible** on the development machine. Hidden sampled CPU use
 was about **0.01% of the machine**. On the same machine with no active media
-session, the optional frosted glass background added about **1.6 MiB** to the
-visible private working set; hidden use was
-unchanged because the snapshot and blur buffers are freed on dismissal. See
+session, the optional acrylic background made no measurable difference to the
+visible private working set, because Windows draws the blur. See
 [measurement conditions and reproduction instructions](docs/performance.md);
 these results are not guarantees.
 
@@ -150,14 +149,11 @@ to enter a hex colour such as `#2A9D8F`. Choose **Save** to apply it. Artwork
 colouring is selected initially and falls back to grey when a cover is unavailable.
 The flyout remembers your custom colour when you switch modes.
 
-Under **Glass background**, choose **Off** (default) or **Frosted (snapshot)**
-for a blurred and tinted backdrop. The backdrop is captured
-once when the flyout opens, so video or other moving content behind it is not
-live until the next show; pinning the flyout keeps that same frozen snapshot.
-Rendering is CPU-only, with no DWM acrylic or GPU path. If capture is unavailable,
-including protected or exclusive-full-screen content, the flyout falls back to
-its flat surface. High-contrast mode forces the setting off. Changes take effect
-on the next show.
+Under **Glass background**, choose **Off** (default) or **Acrylic (live)** for a
+blurred, theme-tinted background. Windows' compositor draws the blur every frame,
+so video or windows moving behind the flyout show through live, including while
+it is pinned. The flyout uses its flat surface instead when Windows
+**Transparency effects** are off or high-contrast mode is on.
 
 ```toml
 shortcut = "Ctrl+Space"
@@ -190,7 +186,7 @@ autostart = false
 | `monitor` | `active` (foreground app), `cursor`, `primary` |
 | `margin` | 0–256 logical pixels inside the monitor's taskbar-aware work area |
 | `theme` | `dark`, `light`, `system` |
-| `glass` | `off` (default), `frosted`; frosted captures a snapshot when the flyout opens |
+| `glass` | `off` (default), `acrylic` (live blur drawn by Windows; the older `frosted` value is read as `acrylic`) |
 | `control_color_mode` | `default`, `artwork`, `custom` |
 | `custom_control_color` | Six hexadecimal RGB digits, with an optional leading `#` |
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |
@@ -376,10 +372,11 @@ run explicitly on a suitable local machine.
 - Artwork over 8 MiB encoded, 8192 pixels in either dimension, or 16 million pixels
   is rejected. Missing/invalid artwork uses the built-in fallback.
 - The minimal native backend does not expose a Windows UI Automation tree.
-- The optional glass background is a one-time desktop snapshot. Moving video
-  behind the flyout is not live, including while pinned, and protected or
-  exclusive-full-screen content falls back to the flat surface. High-contrast
-  mode disables glass.
+- The acrylic background uses the undocumented `SetWindowCompositionAttribute`
+  accent policy, because the documented Windows 11 backdrop turns flat on windows
+  that never take focus. A future Windows update could change it; the flyout
+  then shows a plain blur or its flat surface. Battery or energy saver can also
+  make Windows drop the blur.
 - Windows security desktops and some exclusive full-screen applications can cover
   ordinary topmost tool windows. Builds are portable and unsigned.
 

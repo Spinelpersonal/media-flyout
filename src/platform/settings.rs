@@ -119,7 +119,7 @@ fn startup_command(executable: &Path, config: &Path) -> Result<String, Box<dyn s
     Ok(command)
 }
 
-pub fn system_light_theme() -> bool {
+fn personalize_value(name: PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut length = 4u32;
     // SAFETY: The DWORD output buffer is initialized and its byte length is exact.
@@ -127,14 +127,23 @@ pub fn system_light_theme() -> bool {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("AppsUseLightTheme"),
+            name,
             RRF_RT_REG_DWORD,
             None,
             Some((&mut value as *mut u32).cast()),
             Some(&mut length),
         )
     };
-    result == ERROR_SUCCESS && value != 0
+    (result == ERROR_SUCCESS).then_some(value)
+}
+
+pub fn system_light_theme() -> bool {
+    personalize_value(w!("AppsUseLightTheme")).is_some_and(|value| value != 0)
+}
+
+/// Whether Windows' "Transparency effects" personalization switch is on.
+pub fn transparency_effects_enabled() -> bool {
+    personalize_value(w!("EnableTransparency")).is_none_or(|value| value != 0)
 }
 
 pub fn show_error(message: &str) {

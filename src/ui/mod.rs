@@ -19,12 +19,14 @@ use crate::{
 };
 
 mod accent;
-pub(crate) mod glass;
 mod lyrics;
 mod mixer;
 mod notification;
 
 slint::include_modules!();
+
+/// Opacity of the theme-coloured tint DWM lays over the live acrylic blur.
+const ACRYLIC_TINT_ALPHA: u8 = 150;
 
 #[derive(Default)]
 pub struct RunOptions {
@@ -97,13 +99,7 @@ impl Controller {
         self.hide_notification();
         self.native.position_at_top();
         if !self.flyout.window().is_visible() {
-            let mode = self.config.borrow().settings.glass;
-            let surface = self.flyout.global::<Palette>().get_surface();
-            let glass_active = mode.is_on()
-                && self
-                    .native
-                    .prepare_glass(mode, [surface.red(), surface.green(), surface.blue()]);
-            self.flyout.set_glass_active(glass_active);
+            self.apply_glass();
         }
         if let Err(error) = self.flyout.show() {
             self.tray.notify(&error.to_string());
@@ -320,13 +316,27 @@ impl Controller {
     fn apply_theme(&self) {
         let light = self.light_theme();
         self.flyout.global::<Palette>().set_light(light);
-        let glass_active =
-            self.config.borrow().settings.glass.is_on() && self.native.glass_active();
-        self.flyout.set_glass_active(glass_active);
+        self.apply_glass();
         if let Some(popup) = self.notification.borrow().as_ref() {
             popup.set_theme(light, &self.config.borrow().settings);
         }
         self.update_accent();
+    }
+
+    /// Turn live acrylic on or off to match the settings and the current theme.
+    fn apply_glass(&self) {
+        let mode = self.config.borrow().settings.glass;
+        let surface = self.flyout.global::<Palette>().get_surface();
+        let active = mode.is_on()
+            && self.native.set_glass(
+                mode,
+                [surface.red(), surface.green(), surface.blue()],
+                ACRYLIC_TINT_ALPHA,
+            );
+        if !active {
+            self.native.clear_glass();
+        }
+        self.flyout.set_glass_active(active);
     }
 
     fn update_accent(&self) {
