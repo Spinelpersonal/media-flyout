@@ -191,7 +191,7 @@ autostart = false
 | `margin` | 0–256 logical pixels inside the monitor's taskbar-aware work area |
 | `theme` | `dark`, `light`, `system` |
 | `glass` | `off` (default), `acrylic` (live blur drawn by Windows; the older `frosted` value is read as `acrylic`) |
-| `acrylic_transparency` | 0–100 (default 40); how much of the acrylic blur shows through the theme colour |
+| `acrylic_transparency` | 0–50 (default 40); how much of the acrylic blur shows through the theme colour. Values up to 100 from older configs are read as 50 so text stays readable over bright or dark windows |
 | `control_color_mode` | `default`, `artwork`, `custom` |
 | `custom_control_color` | Six hexadecimal RGB digits, with an optional leading `#` |
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |

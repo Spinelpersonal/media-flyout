@@ -336,6 +336,7 @@ impl Controller {
         if !active {
             self.native.clear_glass();
         }
+        self.flyout.global::<Palette>().set_glass(active);
         self.flyout.set_glass_active(active);
     }
 

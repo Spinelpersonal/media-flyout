@@ -17,8 +17,8 @@ theme = "dark"
 # Background: off or acrylic. Acrylic is a live blur drawn by Windows; it turns
 # off automatically when Windows transparency effects or high contrast are on.
 glass = "off"
-# How see-through the acrylic is, 0-100%: 0 is a solid theme colour, 100 is
-# only the blur. Used when glass = "acrylic".
+# How see-through the acrylic is, 0-50%: 0 is a solid theme colour. Higher values
+# are read as 50 so text stays readable. Used when glass = "acrylic".
 acrylic_transparency = 40
 # Media controls: default (neutral grey), artwork (dominant cover colour), or custom.
 control_color_mode = "artwork"

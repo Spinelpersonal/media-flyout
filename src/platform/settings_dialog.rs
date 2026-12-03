@@ -1,8 +1,8 @@
 //! A modeless Windows settings dialog. Dialog units scale with the system font.
 use crate::{
     config::{
-        ControlColorMode, GlassMode, Monitor, Position, Settings, Theme, format_hex_color,
-        parse_hex_color,
+        ControlColorMode, GlassMode, MAX_ACRYLIC_TRANSPARENCY, Monitor, Position, Settings, Theme,
+        format_hex_color, parse_hex_color,
     },
     hotkey::Shortcut,
 };
@@ -114,7 +114,11 @@ fn fields(s: &Settings) -> Vec<Field> {
         Field(
             "acrylic_transparency",
             "Acrylic see-through (%)",
-            Number(s.acrylic_transparency.into(), 0, 100),
+            Number(
+                s.acrylic_transparency.into(),
+                0,
+                MAX_ACRYLIC_TRANSPARENCY.into(),
+            ),
         ),
         Field(
             "control_color_mode",
@@ -622,13 +626,13 @@ mod tests {
             windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(hwnd), &mut corners);
             assert!(corners[0].x >= 0 && corners[0].y >= 0);
             assert!(corners[1].x <= client.right && corners[1].y <= client.bottom);
-            SetDlgItemTextW(hwnd, id, windows::core::w!("101")).unwrap();
+            SetDlgItemTextW(hwnd, id, windows::core::w!("51")).unwrap();
             assert!(dialog.changes().is_err());
-            SetDlgItemTextW(hwnd, id, windows::core::w!("75")).unwrap();
+            SetDlgItemTextW(hwnd, id, windows::core::w!("45")).unwrap();
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
         }
         assert_eq!(saved.borrow().len(), 1);
         assert_eq!(saved.borrow()[0].0, "acrylic_transparency");
-        assert_eq!(saved.borrow()[0].1.as_integer(), Some(75));
+        assert_eq!(saved.borrow()[0].1.as_integer(), Some(45));
     }
 }
