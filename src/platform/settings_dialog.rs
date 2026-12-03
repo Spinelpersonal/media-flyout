@@ -112,6 +112,11 @@ fn fields(s: &Settings) -> Vec<Field> {
             ),
         ),
         Field(
+            "acrylic_transparency",
+            "Acrylic see-through (%)",
+            Number(s.acrylic_transparency.into(), 0, 100),
+        ),
+        Field(
             "control_color_mode",
             "Media control colour",
             Choice(

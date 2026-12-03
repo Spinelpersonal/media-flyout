@@ -152,7 +152,9 @@ The flyout remembers your custom colour when you switch modes.
 Under **Glass background**, choose **Off** (default) or **Acrylic (live)** for a
 blurred, theme-tinted background. Windows' compositor draws the blur every frame,
 so video or windows moving behind the flyout show through live, including while
-it is pinned. The flyout uses its flat surface instead when Windows
+it is pinned. **Acrylic see-through (%)** sets how much of the blur shows
+through the theme colour: 0 is solid, 100 is only the blur, and the default is
+40. Changes apply as soon as you save. The flyout uses its flat surface instead when Windows
 **Transparency effects** are off or high-contrast mode is on.
 
 ```toml
@@ -164,6 +166,7 @@ preferred_app = ""
 remember_preferred_app = false
 theme = "dark"
 glass = "off"
+acrylic_transparency = 40
 control_color_mode = "artwork"
 custom_control_color = "#99A0A5"
 animations = true
@@ -187,6 +190,7 @@ autostart = false
 | `margin` | 0–256 logical pixels inside the monitor's taskbar-aware work area |
 | `theme` | `dark`, `light`, `system` |
 | `glass` | `off` (default), `acrylic` (live blur drawn by Windows; the older `frosted` value is read as `acrylic`) |
+| `acrylic_transparency` | 0–100 (default 40); how much of the acrylic blur shows through the theme colour |
 | `control_color_mode` | `default`, `artwork`, `custom` |
 | `custom_control_color` | Six hexadecimal RGB digits, with an optional leading `#` |
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |

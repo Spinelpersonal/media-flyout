@@ -85,6 +85,15 @@ impl GlassMode {
     }
 }
 
+pub const DEFAULT_ACRYLIC_TRANSPARENCY: u8 = 40;
+
+/// Alpha of the theme tint laid over the acrylic blur for a transparency
+/// percentage: 0% is a solid tint and 100% leaves only the blur.
+pub fn acrylic_tint_alpha(transparency: u8) -> u8 {
+    let opacity = 100 - u32::from(transparency.min(100));
+    ((opacity * 255 + 50) / 100) as u8
+}
+
 pub const DEFAULT_CONTROL_COLOR: [u8; 3] = [153, 160, 165];
 
 pub(crate) fn parse_hex_color(text: &str) -> Result<[u8; 3], &'static str> {
@@ -114,6 +123,8 @@ pub struct Settings {
     pub remember_preferred_app: bool,
     pub theme: Theme,
     pub glass: GlassMode,
+    /// How much of the live acrylic blur shows through the theme tint, 0–100%.
+    pub acrylic_transparency: u8,
     pub control_color_mode: ControlColorMode,
     pub custom_control_color: [u8; 3],
     pub autostart: bool,
@@ -140,6 +151,7 @@ impl Default for Settings {
             remember_preferred_app: false,
             theme: Theme::Dark,
             glass: GlassMode::Off,
+            acrylic_transparency: DEFAULT_ACRYLIC_TRANSPARENCY,
             control_color_mode: ControlColorMode::Artwork,
             custom_control_color: DEFAULT_CONTROL_COLOR,
             autostart: false,
@@ -354,6 +366,11 @@ fn parse(document: &DocumentMut) -> (Settings, Vec<String>) {
                 .and_then(GlassMode::parse)
                 .map(|mode| settings.glass = mode)
                 .is_some(),
+            "acrylic_transparency" => value
+                .as_integer()
+                .filter(|n| (0..=100).contains(n))
+                .map(|n| settings.acrylic_transparency = n as u8)
+                .is_some(),
             "control_color_mode" => value
                 .as_str()
                 .and_then(|s| match s {
@@ -508,6 +525,14 @@ mod tests {
         }
     }
     #[test]
+    fn acrylic_transparency_maps_to_tint_alpha() {
+        assert_eq!(acrylic_tint_alpha(0), 255);
+        assert_eq!(acrylic_tint_alpha(40), 153);
+        assert_eq!(acrylic_tint_alpha(100), 0);
+        assert_eq!(acrylic_tint_alpha(200), 0);
+    }
+
+    #[test]
     fn glass_modes_parse_and_fall_back_per_field() {
         let (default, warnings) = parse(&DocumentMut::new());
         assert!(warnings.is_empty());
@@ -530,6 +555,16 @@ mod tests {
         assert_eq!(settings.glass, GlassMode::Off);
         assert_eq!(settings.theme, Theme::Light);
         assert!(!settings.show_progress);
+        assert_eq!(default.acrylic_transparency, DEFAULT_ACRYLIC_TRANSPARENCY);
+        let (settings, warnings) = parse(&"acrylic_transparency = 75".parse().unwrap());
+        assert!(warnings.is_empty());
+        assert_eq!(settings.acrylic_transparency, 75);
+        for invalid in ["-1", "101", "'high'", "0.5"] {
+            let (settings, warnings) =
+                parse(&format!("acrylic_transparency = {invalid}").parse().unwrap());
+            assert_eq!(warnings.len(), 1, "{invalid}");
+            assert_eq!(settings.acrylic_transparency, DEFAULT_ACRYLIC_TRANSPARENCY);
+        }
         let (settings, warnings) = parse(&"glass = 'liquid'".parse().unwrap());
         assert_eq!(warnings.len(), 1);
         assert_eq!(settings.glass, GlassMode::Off);

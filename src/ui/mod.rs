@@ -9,7 +9,7 @@ use std::{
 use slint::{ComponentHandle, Model};
 
 use crate::{
-    config::{ConfigStore, Theme},
+    config::{self, ConfigStore, Theme},
     history::History,
     hotkey::RegisteredHotkey,
     media::notifications::{Notifications, TrackStart},
@@ -24,9 +24,6 @@ mod mixer;
 mod notification;
 
 slint::include_modules!();
-
-/// Opacity of the theme-coloured tint DWM lays over the live acrylic blur.
-const ACRYLIC_TINT_ALPHA: u8 = 150;
 
 #[derive(Default)]
 pub struct RunOptions {
@@ -325,13 +322,16 @@ impl Controller {
 
     /// Turn live acrylic on or off to match the settings and the current theme.
     fn apply_glass(&self) {
-        let mode = self.config.borrow().settings.glass;
+        let (mode, transparency) = {
+            let settings = &self.config.borrow().settings;
+            (settings.glass, settings.acrylic_transparency)
+        };
         let surface = self.flyout.global::<Palette>().get_surface();
         let active = mode.is_on()
             && self.native.set_glass(
                 mode,
                 [surface.red(), surface.green(), surface.blue()],
-                ACRYLIC_TINT_ALPHA,
+                config::acrylic_tint_alpha(transparency),
             );
         if !active {
             self.native.clear_glass();
