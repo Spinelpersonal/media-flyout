@@ -91,17 +91,29 @@ component PlaybackModeButton inherits ActionButton {
     width: 26px;
     height: 26px;
     border-radius: 13px;
-    background: active ? Palette.accent : self.pressed ? Palette.pressed : self.hovered ? Palette.hover : transparent;
-    border-color: active ? Palette.on-accent : Palette.text;
+    // "On" is an accent glyph with a dot beneath it, so the mode buttons never
+    // compete with the filled play button beside them.
+    background: self.pressed ? Palette.pressed : self.hovered ? Palette.hover : transparent;
     accessible-checkable: true;
     accessible-checked: active;
     Text {
+        y: root.active ? -2px : 0px;
+        width: parent.width;
+        height: parent.height;
         text: root.glyph;
         font-family: "Segoe MDL2 Assets";
         font-size: 15px;
-        color: root.active ? Palette.on-accent : root.hovered ? Palette.text : Palette.secondary;
+        color: root.active ? Palette.accent-text : root.hovered ? Palette.text : Palette.secondary;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+    if root.active: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 6px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.accent-text;
     }
 }
 
