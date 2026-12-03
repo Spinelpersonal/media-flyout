@@ -589,4 +589,46 @@ mod tests {
         }
         assert!(OPEN.with_borrow(Option::is_none));
     }
+
+    #[test]
+    fn acrylic_transparency_is_a_visible_field_that_saves() {
+        let saved = Rc::new(RefCell::new(Vec::new()));
+        let capture = saved.clone();
+        let hwnd = create_dialog(&Settings::default(), move |changes| {
+            *capture.borrow_mut() = changes;
+            Ok(())
+        })
+        .expect("create hidden settings window");
+        let dialog = OPEN.with_borrow(Clone::clone).unwrap();
+        let id = dialog.field_id("acrylic_transparency");
+        // SAFETY: the hidden dialog and its controls are owned by this test thread,
+        // and both RECTs are initialized output buffers.
+        unsafe {
+            let input = GetDlgItem(Some(hwnd), id).expect("transparency input exists");
+            let mut client = windows::Win32::Foundation::RECT::default();
+            let mut field = windows::Win32::Foundation::RECT::default();
+            GetClientRect(hwnd, &mut client).unwrap();
+            GetWindowRect(input, &mut field).unwrap();
+            let mut corners = [
+                windows::Win32::Foundation::POINT {
+                    x: field.left,
+                    y: field.top,
+                },
+                windows::Win32::Foundation::POINT {
+                    x: field.right,
+                    y: field.bottom,
+                },
+            ];
+            windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(hwnd), &mut corners);
+            assert!(corners[0].x >= 0 && corners[0].y >= 0);
+            assert!(corners[1].x <= client.right && corners[1].y <= client.bottom);
+            SetDlgItemTextW(hwnd, id, windows::core::w!("101")).unwrap();
+            assert!(dialog.changes().is_err());
+            SetDlgItemTextW(hwnd, id, windows::core::w!("75")).unwrap();
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+        }
+        assert_eq!(saved.borrow().len(), 1);
+        assert_eq!(saved.borrow()[0].0, "acrylic_transparency");
+        assert_eq!(saved.borrow()[0].1.as_integer(), Some(75));
+    }
 }
