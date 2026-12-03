@@ -25,7 +25,7 @@ No account connection or Spotify Web API is required.
 - Shuffle and repeat appear for players that expose those controls and their state to Windows. Repeat cycles through off, all, and one.
 - Automatic selection of playing media, manual session switching, and saved app preferences.
 - Dark, light, and system themes; rounded corners; short optional transitions.
-- Optional live acrylic background drawn by Windows behind the flyout.
+- Optional live acrylic background drawn by Windows behind the flyout and track notifications.
 - Configurable shortcuts, screen position, monitor, margin, and dismissal behavior.
 - Native tray menu, single-instance operation, and opt-in Windows startup.
 
@@ -153,8 +153,9 @@ Under **Glass background**, choose **Off** (default) or **Acrylic (live)** for a
 blurred, theme-tinted background. Windows' compositor draws the blur every frame,
 so video or windows moving behind the flyout show through live, including while
 it is pinned. **Acrylic see-through (%)** sets how much of the blur shows
-through the theme colour: 0 is solid, 100 is only the blur, and the default is
-40. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
+through the theme colour: 0 is solid, 50 is the most see-through, and the default is
+40. Higher values would let a bright or dark window behind the flyout make text
+hard to read. Track notifications use the same background. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
 because Windows can only clip the blur to that shape. Changes apply as soon as you save. The flyout uses its flat surface instead when Windows
 **Transparency effects** are off or high-contrast mode is on.
 

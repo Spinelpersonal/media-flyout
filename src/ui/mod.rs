@@ -322,21 +322,11 @@ impl Controller {
 
     /// Turn live acrylic on or off to match the settings and the current theme.
     fn apply_glass(&self) {
-        let (mode, transparency) = {
-            let settings = &self.config.borrow().settings;
-            (settings.glass, settings.acrylic_transparency)
-        };
-        let surface = self.flyout.global::<Palette>().get_surface();
-        let active = mode.is_on()
-            && self.native.set_glass(
-                mode,
-                [surface.red(), surface.green(), surface.blue()],
-                config::acrylic_tint_alpha(transparency),
-            );
-        if !active {
-            self.native.clear_glass();
-        }
-        self.flyout.global::<Palette>().set_glass(active);
+        let active = apply_glass(
+            &self.native,
+            &self.flyout.global::<Palette>(),
+            &self.config.borrow().settings,
+        );
         self.flyout.set_glass_active(active);
     }
 
@@ -921,6 +911,23 @@ fn run_with_launch(
     event_loop_result?;
     std::mem::replace(&mut *preview_result.borrow_mut(), Ok(()))?;
     Ok(())
+}
+
+/// Turn live acrylic on or off for `native`, tinted with the palette's surface
+/// colour, and tell the palette whether it is on. Returns whether it is on.
+fn apply_glass(native: &NativeWindow, palette: &Palette, settings: &config::Settings) -> bool {
+    let surface = palette.get_surface();
+    let active = settings.glass.is_on()
+        && native.set_glass(
+            settings.glass,
+            [surface.red(), surface.green(), surface.blue()],
+            config::acrylic_tint_alpha(settings.acrylic_transparency),
+        );
+    if !active {
+        native.clear_glass();
+    }
+    palette.set_glass(active);
+    active
 }
 
 fn artwork_image(artwork: Option<&Artwork>) -> slint::Image {

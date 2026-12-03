@@ -93,8 +93,8 @@ Slint rasterizes directly into a retained 32-bit BGR buffer through its public
 `ReusedBuffer` enables Slint's partial rasterization; Windows clips the presentation
 to the paint region. Software rendering is the only compiled renderer.
 
-The buffer holds premultiplied BGRA. With the acrylic background on, the window
-asks DWM for `ACCENT_ENABLE_ACRYLICBLURBEHIND` through
+The buffer holds premultiplied BGRA. With the acrylic background on, the flyout
+and the track notification each ask DWM for `ACCENT_ENABLE_ACRYLICBLURBEHIND` through
 `SetWindowCompositionAttribute`, with the theme surface colour as the accent tint.
 The Slint root and card then draw a transparent background. Slint clears dirty
 regions to transparent, so partial repaints still work. DWM composites the live

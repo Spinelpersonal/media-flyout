@@ -582,8 +582,9 @@ export component TrackNotification inherits Window {
     width: 328px;
     height: 78px;
     no-frame: true;
-    background: Palette.surface;
+    background: glass-active ? transparent : Palette.surface;
     default-font-family: "Segoe UI";
+    in property <bool> glass-active: false;
     in property <string> track-title;
     in property <string> artist;
     in property <string> player;
@@ -593,10 +594,11 @@ export component TrackNotification inherits Window {
     Rectangle {
         width: parent.width;
         height: parent.height;
-        border-radius: 16px;
-        border-width: 1px;
+        // Matches the flyout card: with acrylic, Windows rounds the window itself.
+        border-radius: root.glass-active ? 8px : 16px;
+        border-width: root.glass-active ? 0px : 1px;
         border-color: Palette.border;
-        background: Palette.surface;
+        background: root.glass-active ? transparent : Palette.surface;
 
         Rectangle {
             x: 12px;
@@ -604,7 +606,7 @@ export component TrackNotification inherits Window {
             width: 54px;
             height: 54px;
             border-radius: 9px;
-            background: Palette.elevated;
+            background: Palette.raised;
             clip: true;
             if root.has-artwork : Image {
                 source: root.artwork;
@@ -613,9 +615,10 @@ export component TrackNotification inherits Window {
                 image-fit: cover;
             }
             if !root.has-artwork : Text {
-                text: "♪";
-                color: Palette.accent-text;
-                font-size: 25px;
+                text: "\u{e8d6}";
+                font-family: "Segoe MDL2 Assets";
+                color: Palette.secondary;
+                font-size: 20px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }

@@ -553,21 +553,17 @@ impl NativeWindow {
         }
     }
 
-    /// Turn live acrylic on behind the flyout, tinted with `tint` at `alpha`.
+    /// Turn live acrylic on behind the window, tinted with `tint` at `alpha`.
     ///
-    /// Returns false when the flat surface must be used instead: for the
-    /// notification popup, in high-contrast mode, when Windows transparency
-    /// effects are off, or when the composition call is unavailable.
+    /// Returns false when the flat surface must be used instead: in high-contrast
+    /// mode, when Windows transparency effects are off, or when the composition
+    /// call is unavailable.
     ///
     /// DWM draws the blur under the whole window rectangle and ignores the
     /// window region, so acrylic replaces the region with Windows 11's own
     /// rounded corners, with DWM's border turned off so the edge is pure acrylic.
     pub fn set_glass(&self, mode: GlassMode, tint: [u8; 3], alpha: u8) -> bool {
-        if self.notification
-            || !mode.is_on()
-            || high_contrast()
-            || !super::settings::transparency_effects_enabled()
-        {
+        if !mode.is_on() || high_contrast() || !super::settings::transparency_effects_enabled() {
             self.clear_glass();
             return false;
         }
