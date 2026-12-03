@@ -4,7 +4,7 @@ use std::{
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicIsize, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -25,7 +25,7 @@ use windows::{
         Graphics::{
             Dwm::{
                 DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
-                DWMWCP_DEFAULT, DWMWCP_ROUND, DwmSetWindowAttribute,
+                DWMWCP_DEFAULT, DWMWCP_ROUND, DwmFlush, DwmSetWindowAttribute,
             },
             Gdi::*,
         },
@@ -46,11 +46,100 @@ use crate::config::GlassMode;
 const PROXY_MESSAGE: u32 = WM_APP + 1;
 const QUIT_MESSAGE: u32 = WM_APP + 2;
 const REPOSITION_MESSAGE: u32 = WM_APP + 3;
+/// Posted by the frame clock once per display refresh while a transition runs.
+const FRAME_MESSAGE: u32 = WM_APP + 4;
 const TIMER: usize = 1;
 const VISIBLE_INPUT_TIMER: usize = 2;
-const FADE_TIMER: usize = 3;
+const HOVER_TIMER: usize = 4;
+/// Pointer polling interval while the flyout is hidden and hover opening is on.
+const HOVER_INTERVAL_MS: u32 = 100;
+/// Consecutive polls in the zone before opening, so passing pointers don't.
+const HOVER_DWELL_TICKS: u8 = 3;
 type Task = Box<dyn FnOnce() + Send>;
 type EventHandler = Rc<dyn Fn(NativeEvent)>;
+
+/// Duration of the hover entrance, which slides in from above the screen.
+const ENTRANCE_SECONDS: f32 = 0.28;
+/// Entrance slide in logical pixels when the flyout can't emerge from the
+/// monitor's top edge: another monitor lies above, or it is placed at the bottom.
+const ENTRANCE_SHORT_SLIDE: f32 = 24.0;
+
+/// Hover entrance: the full-size window slides down from `start_top` to its
+/// placement while fading in. Only position and opacity change per frame, so
+/// DWM recomposes the existing surface; nothing is resized, resampled, or repainted.
+#[derive(Clone, Copy)]
+struct Entrance {
+    started: Instant,
+    /// Final position in physical pixels: left, top.
+    target: (i32, i32),
+    start_top: i32,
+}
+
+/// Top edge where the entrance starts. The flyout emerges from the monitor's
+/// top edge (fully above it at the start) unless `emerge` is false, when it
+/// slides `short_slide` pixels but never starts above the monitor.
+fn entrance_start(
+    target_top: i32,
+    height: i32,
+    monitor_top: i32,
+    emerge: bool,
+    short_slide: i32,
+) -> i32 {
+    if emerge {
+        monitor_top - height
+    } else {
+        (target_top - short_slide).max(monitor_top).min(target_top)
+    }
+}
+
+/// Top edge and opacity for an entrance at `progress` from 0 to 1.
+fn entrance_frame(start_top: i32, target_top: i32, progress: f32) -> (i32, u8) {
+    let progress = progress.clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - progress).powi(3);
+    let top = start_top as f32 + (target_top - start_top) as f32 * eased;
+    let opacity = (255.0 * (progress / 0.4).min(1.0)).round() as u8;
+    (top.round() as i32, opacity)
+}
+
+/// Transition frames paced by the display. A helper thread waits in `DwmFlush`,
+/// which returns after each desktop composition, and posts `FRAME_MESSAGE`.
+/// `WM_TIMER` makes a poor frame clock: it is low priority, rounded to the
+/// system timer resolution (often 15.6 ms), and drifts against the refresh.
+struct FrameClock {
+    running: AtomicBool,
+    /// A frame message is queued but not yet handled. At most one is in flight,
+    /// so a busy UI thread skips frames instead of falling behind.
+    pending: AtomicBool,
+}
+
+impl FrameClock {
+    fn run(&self, hwnd: isize) {
+        let hwnd = HWND(hwnd as *mut _);
+        while self.running.load(Ordering::Acquire) {
+            let waited = Instant::now();
+            // SAFETY: DwmFlush takes no arguments and only blocks this thread.
+            let flushed = unsafe { DwmFlush() }.is_ok();
+            // Without composition (display off, some remote sessions) DwmFlush can
+            // fail or return at once. Never spin; approximate 60 Hz instead.
+            if !flushed {
+                std::thread::sleep(Duration::from_millis(16));
+            } else if waited.elapsed() < Duration::from_millis(1) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if !self.running.load(Ordering::Acquire) {
+                break;
+            }
+            if self.pending.swap(true, Ordering::AcqRel) {
+                continue;
+            }
+            // SAFETY: Posts an integer-only message. The owner stops the clock before
+            // destroying the window, and posting to a destroyed HWND fails safely.
+            if unsafe { PostMessageW(Some(hwnd), FRAME_MESSAGE, WPARAM(0), LPARAM(0)) }.is_err() {
+                break;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Fade {
@@ -164,6 +253,7 @@ pub enum NativeEvent {
     Resume,
     SettingsChanged,
     Reload,
+    Hover,
 }
 
 #[derive(Default)]
@@ -367,6 +457,8 @@ pub struct NativeWindow {
     dirty: Cell<bool>,
     tracking_mouse: Cell<bool>,
     pixels: RefCell<Vec<Bgra>>,
+    /// Pixel size and scale of the last render, to detect when reused pixels are stale.
+    rendered: Cell<(PhysicalSize, f32)>,
     shared: Arc<Shared>,
     event_handler: RefCell<Option<EventHandler>>,
     mouse_was_down: Cell<bool>,
@@ -378,7 +470,15 @@ pub struct NativeWindow {
     outside_click: Cell<bool>,
     animation_enabled: Cell<bool>,
     opacity: Cell<u8>,
+    hover_enabled: Cell<bool>,
+    hover_ticks: Cell<u8>,
+    hover_latched: Cell<bool>,
+    hover_monitor: Cell<Option<HMONITOR>>,
+    entrance_requested: Cell<bool>,
+    entrance: Cell<Option<Entrance>>,
     fade: Cell<Option<Fade>>,
+    /// Runs only while a fade or entrance is in progress.
+    frame_clock: RefCell<Option<Arc<FrameClock>>>,
     glass_active: Cell<bool>,
     glass_warned: Cell<bool>,
 }
@@ -402,6 +502,7 @@ impl NativeWindow {
             dirty: Cell::new(true),
             tracking_mouse: Cell::new(false),
             pixels: RefCell::new(Vec::new()),
+            rendered: Cell::new((PhysicalSize::default(), 0.0)),
             shared,
             event_handler: RefCell::new(None),
             mouse_was_down: Cell::new(false),
@@ -417,7 +518,14 @@ impl NativeWindow {
             outside_click: Cell::new(true),
             animation_enabled: Cell::new(true),
             opacity: Cell::new(255),
+            hover_enabled: Cell::new(false),
+            hover_ticks: Cell::new(0),
+            hover_latched: Cell::new(true),
+            hover_monitor: Cell::new(None),
+            entrance_requested: Cell::new(false),
+            entrance: Cell::new(None),
             fade: Cell::new(None),
+            frame_clock: RefCell::new(None),
             glass_active: Cell::new(false),
             glass_warned: Cell::new(false),
         });
@@ -529,6 +637,10 @@ impl NativeWindow {
         self.placement
             .set((settings.position, settings.monitor, settings.margin));
         self.outside_click.set(settings.dismiss_on_outside_click);
+        if !self.notification {
+            self.hover_enabled.set(settings.open_on_hover);
+            self.sync_hover_timer();
+        }
         let mut animation = windows::core::BOOL::from(true);
         // SAFETY: SPI_GETCLIENTAREAANIMATION writes one initialized BOOL. This
         // respects Windows' animation preference in addition to the app setting.
@@ -602,10 +714,11 @@ impl NativeWindow {
     }
 
     pub fn finish_transition(&self) {
+        self.end_entrance();
         self.fade.set(None);
-        // SAFETY: Both timer and layered window belong to this UI thread.
+        self.stop_frame_clock();
+        // SAFETY: The layered window belongs to this UI thread.
         unsafe {
-            let _ = KillTimer(Some(self.hwnd.get()), FADE_TIMER);
             if !self.visible.get() {
                 let _ = ShowWindow(self.hwnd.get(), SW_HIDE);
             }
@@ -619,8 +732,174 @@ impl NativeWindow {
         }
     }
 
+    /// Paint the first frame now, then time the transition from here, so the
+    /// first animated frame doesn't skip the time spent rendering it.
+    fn start_transition_clock(&self) {
+        // SAFETY: Synchronous WM_PAINT for our own window on its owning thread.
+        unsafe {
+            let _ = UpdateWindow(self.hwnd.get());
+        }
+        let now = Instant::now();
+        if let Some(entrance) = self.entrance.get() {
+            self.entrance.set(Some(Entrance {
+                started: now,
+                ..entrance
+            }));
+        }
+        if let Some(fade) = self.fade.get() {
+            self.fade.set(Some(Fade {
+                started: now,
+                ..fade
+            }));
+        }
+        self.start_frame_clock();
+    }
+
+    fn start_frame_clock(&self) {
+        if self.frame_clock.borrow().is_some() {
+            return;
+        }
+        let clock = Arc::new(FrameClock {
+            running: AtomicBool::new(true),
+            pending: AtomicBool::new(false),
+        });
+        let hwnd = self.hwnd.get().0 as isize;
+        let thread_clock = clock.clone();
+        let spawned = std::thread::Builder::new()
+            .name("frame clock".into())
+            .spawn(move || thread_clock.run(hwnd));
+        if spawned.is_ok() {
+            *self.frame_clock.borrow_mut() = Some(clock);
+        } else {
+            // Nothing would advance the transition; jump to its end state instead.
+            self.finish_transition();
+        }
+    }
+
+    /// The clock thread notices within one frame and exits on its own.
+    fn stop_frame_clock(&self) {
+        if let Some(clock) = self.frame_clock.borrow_mut().take() {
+            clock.running.store(false, Ordering::Release);
+        }
+    }
+
+    fn handle_frame(&self) {
+        let clock = self.frame_clock.borrow().clone();
+        if let Some(clock) = clock {
+            clock.pending.store(false, Ordering::Release);
+        }
+        self.advance_fade();
+    }
+
+    /// Set up the hover entrance from the window's current, final placement and
+    /// move the still hidden window to its first frame. Returns false if it
+    /// cannot run, so the caller falls back to a fade.
+    fn begin_entrance(&self) -> bool {
+        let Some(monitor) = self.hover_monitor.get() else {
+            return false;
+        };
+        let mut rect = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: Initialized output buffers for our live HWND and a live monitor.
+        unsafe {
+            if GetWindowRect(self.hwnd.get(), &mut rect).is_err()
+                || !GetMonitorInfoW(monitor, &mut info).as_bool()
+            {
+                return false;
+            }
+        }
+        let height = rect.bottom - rect.top;
+        let monitor_top = info.rcMonitor.top;
+        // Starting above the edge would show the flyout on a monitor stacked above.
+        let above = RECT {
+            left: rect.left,
+            top: monitor_top - height,
+            right: rect.right,
+            bottom: monitor_top,
+        };
+        // SAFETY: Reads only the initialized RECT above.
+        let monitor_above = unsafe { !MonitorFromRect(&above, MONITOR_DEFAULTTONULL).is_invalid() };
+        let at_top = matches!(
+            self.placement.get().0,
+            crate::config::Position::TopCenter
+                | crate::config::Position::TopLeft
+                | crate::config::Position::TopRight
+        );
+        let start_top = entrance_start(
+            rect.top,
+            height,
+            monitor_top,
+            at_top && !monitor_above,
+            (ENTRANCE_SHORT_SLIDE * self.window.scale_factor()).round() as i32,
+        );
+        self.fade.set(None);
+        self.entrance.set(Some(Entrance {
+            started: Instant::now(),
+            target: (rect.left, rect.top),
+            start_top,
+        }));
+        let (top, opacity) = entrance_frame(start_top, rect.top, 0.0);
+        self.apply_frame((rect.left, top), opacity);
+        true
+    }
+
+    fn advance_entrance(&self) {
+        let Some(entrance) = self.entrance.get() else {
+            return;
+        };
+        let progress = entrance.started.elapsed().as_secs_f32() / ENTRANCE_SECONDS;
+        if progress >= 1.0 {
+            self.end_entrance();
+            self.stop_frame_clock();
+            return;
+        }
+        let (top, opacity) = entrance_frame(entrance.start_top, entrance.target.1, progress);
+        self.apply_frame((entrance.target.0, top), opacity);
+    }
+
+    /// Jump to the final placement at full opacity if an entrance is running.
+    fn end_entrance(&self) {
+        if let Some(entrance) = self.entrance.take() {
+            self.apply_frame(entrance.target, 255);
+        }
+    }
+
+    /// Move the window and set its opacity. Moving a top-level window only makes
+    /// DWM recompose its existing surface, so no frame is rendered or painted.
+    fn apply_frame(&self, (left, top): (i32, i32), opacity: u8) {
+        // SAFETY: Our own layered window, changed on its owning thread without activation.
+        unsafe {
+            if self.opacity.replace(opacity) != opacity {
+                let _ = SetLayeredWindowAttributes(
+                    self.hwnd.get(),
+                    windows::Win32::Foundation::COLORREF(0),
+                    opacity,
+                    LWA_ALPHA,
+                );
+            }
+            let _ = SetWindowPos(
+                self.hwnd.get(),
+                None,
+                left,
+                top,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     fn advance_fade(&self) {
+        if self.entrance.get().is_some() {
+            self.advance_entrance();
+            return;
+        }
         let Some(fade) = self.fade.get() else {
+            // Ended elsewhere, e.g. by a DPI change mid-entrance; don't keep ticking.
+            self.stop_frame_clock();
             return;
         };
         let progress = (fade.started.elapsed().as_secs_f32() / 0.12).min(1.0);
@@ -684,7 +963,80 @@ impl NativeWindow {
 
     pub fn position_at_top(&self) {
         let (position, monitor, margin) = self.placement.get();
-        self.place_on_monitor(super::monitor::target(monitor), position, margin);
+        let monitor = self
+            .hover_monitor
+            .get()
+            .unwrap_or_else(|| super::monitor::target(monitor));
+        self.place_on_monitor(monitor, position, margin);
+    }
+
+    /// Poll the pointer only while hidden with hover opening enabled.
+    fn sync_hover_timer(&self) {
+        // SAFETY: The timer belongs to our HWND on its owning UI thread.
+        unsafe {
+            if self.hover_enabled.get() && !self.visible.get() {
+                self.hover_ticks.set(0);
+                // Require the pointer to leave the zone first, so dismissing the
+                // flyout while the pointer rests there does not reopen it.
+                self.hover_latched.set(true);
+                SetTimer(Some(self.hwnd.get()), HOVER_TIMER, HOVER_INTERVAL_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd.get()), HOVER_TIMER);
+            }
+        }
+    }
+
+    fn check_hover(&self) {
+        if !self.hover_enabled.get() || self.visible.get() {
+            return;
+        }
+        // SAFETY: Read-only pointer, button, and monitor queries into local buffers.
+        unsafe {
+            let mut point = windows::Win32::Foundation::POINT::default();
+            if GetCursorPos(&mut point).is_err() {
+                return;
+            }
+            let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return;
+            }
+            let bounds = info.rcMonitor;
+            let in_zone = super::geometry::in_hover_zone(
+                (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                (point.x, point.y),
+                self.size.get().width as i32 / 2,
+            );
+            if !in_zone {
+                self.hover_latched.set(false);
+                self.hover_ticks.set(0);
+                return;
+            }
+            // Dragging a window to the top opens Snap Layouts; never compete with it.
+            let button_down = GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0
+                || GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0;
+            if self.hover_latched.get() || button_down {
+                self.hover_ticks.set(0);
+                return;
+            }
+            let ticks = self.hover_ticks.get().saturating_add(1);
+            self.hover_ticks.set(ticks);
+            if ticks < HOVER_DWELL_TICKS || super::monitor::foreground_fullscreen(monitor) {
+                return;
+            }
+            self.hover_latched.set(true);
+            self.hover_ticks.set(0);
+            self.hover_monitor.set(Some(monitor));
+            self.entrance_requested.set(true);
+            self.emit(NativeEvent::Hover);
+            self.entrance_requested.set(false);
+            if !self.visible.get() {
+                self.hover_monitor.set(None);
+            }
+        }
     }
 
     pub(crate) fn position_notification(
@@ -805,7 +1157,19 @@ impl NativeWindow {
                     self.dirty.set(true);
                 }
                 if self.dirty.replace(false) {
-                    self.renderer.render(&mut pixels, width);
+                    // Partial repaint tracks logical regions, so a new pixel size or
+                    // scale with an unchanged layout would leave old pixels at the
+                    // wrong stride. Repaint everything for that frame.
+                    let frame = (size, self.window.scale_factor());
+                    if self.rendered.replace(frame) != frame {
+                        self.renderer
+                            .set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                        self.renderer.render(&mut pixels, width);
+                        self.renderer
+                            .set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+                    } else {
+                        self.renderer.render(&mut pixels, width);
+                    }
                 }
                 let bitmap = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
@@ -885,9 +1249,17 @@ impl WindowAdapter for NativeWindow {
             self.request_redraw();
             return Ok(());
         }
+        // A hide or re-show during the entrance continues from the final size.
+        self.end_entrance();
+        let entrance = visible && !was_visible && self.entrance_requested.take();
         if visible {
             self.position_at_top();
             self.request_redraw();
+        } else {
+            self.hover_monitor.set(None);
+        }
+        if was_visible != visible {
+            self.sync_hover_timer();
         }
         // SAFETY: The HWND is valid and the window is deliberately shown without focus.
         unsafe {
@@ -911,7 +1283,11 @@ impl WindowAdapter for NativeWindow {
                     }
                 }
             }
-            if self.animation_enabled.get() && (was_visible != visible || self.fade.get().is_some())
+            if entrance && self.animation_enabled.get() && self.begin_entrance() {
+                let _ = ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE);
+                self.start_transition_clock();
+            } else if self.animation_enabled.get()
+                && (was_visible != visible || self.fade.get().is_some())
             {
                 let from = if visible && !was_visible && self.fade.get().is_none() {
                     0
@@ -933,7 +1309,7 @@ impl WindowAdapter for NativeWindow {
                 if visible {
                     let _ = ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE);
                 }
-                SetTimer(Some(self.hwnd.get()), FADE_TIMER, 16, None);
+                self.start_transition_clock();
             } else {
                 self.finish_transition();
                 let _ = ShowWindow(
@@ -1001,6 +1377,7 @@ fn high_contrast() -> bool {
 
 impl Drop for NativeWindow {
     fn drop(&mut self) {
+        self.stop_frame_clock();
         if !self.notification && !self.hwnd.get().is_invalid() {
             self.shared.hwnd.store(0, Ordering::Release);
         }
@@ -1150,6 +1527,7 @@ unsafe extern "system" fn window_proc(
                 }
             }
             WM_DPICHANGED => {
+                window.end_entrance();
                 let size = window.size.get().to_logical(window.window.scale_factor());
                 let scale = (wparam.0 as u16) as f32 / 96.0;
                 window.dispatch(WindowEvent::ScaleFactorChanged {
@@ -1166,8 +1544,11 @@ unsafe extern "system" fn window_proc(
             WM_TIMER if wparam.0 == VISIBLE_INPUT_TIMER => {
                 window.check_visible_input();
             }
-            WM_TIMER if wparam.0 == FADE_TIMER => {
-                window.advance_fade();
+            FRAME_MESSAGE => {
+                window.handle_frame();
+            }
+            WM_TIMER if wparam.0 == HOVER_TIMER => {
+                window.check_hover();
             }
             WM_HOTKEY if wparam.0 == 1 || wparam.0 == 2 => {
                 window.emit(NativeEvent::Shortcut);
@@ -1260,6 +1641,30 @@ mod tests {
             alpha: 100,
         });
         assert_eq!(pixel.0.to_le_bytes(), [30, 40, 50, 100]);
+    }
+
+    #[test]
+    fn entrance_starts_above_the_screen_and_ends_in_place() {
+        let start = entrance_start(60, 196, 0, true, 24);
+        assert_eq!(start + 196, 0, "fully above the monitor at the start");
+        assert_eq!(entrance_frame(start, 60, 0.0), (start, 0));
+        assert_eq!(entrance_frame(start, 60, 1.0), (60, 255));
+        let (mid, opacity) = entrance_frame(start, 60, 0.5);
+        assert!(mid > start && mid < 60 && opacity == 255);
+        let (early, _) = entrance_frame(start, 60, 0.1);
+        let (late, _) = entrance_frame(start, 60, 0.9);
+        assert!(
+            early - start > 60 - late,
+            "eases out: fast first, slow last"
+        );
+    }
+
+    #[test]
+    fn short_entrance_stays_on_its_monitor() {
+        // Another monitor above, or a bottom placement: slide a short way only.
+        assert_eq!(entrance_start(1100, 196, 1080, false, 24), 1080);
+        assert_eq!(entrance_start(800, 196, 0, false, 24), 776);
+        assert_eq!(entrance_start(-5, 196, -10, false, 24), -10);
     }
 
     #[test]

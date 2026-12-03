@@ -259,6 +259,7 @@ impl Controller {
             }
             NativeEvent::Toggle => self.toggle(),
             NativeEvent::Show => self.show(),
+            NativeEvent::Hover => self.show(),
             NativeEvent::OutsideClick => self.flyout.invoke_outside_click(),
             NativeEvent::Exit => {
                 self.hide();

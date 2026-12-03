@@ -142,6 +142,8 @@ pub struct Settings {
     pub notification_hide_fullscreen: bool,
     pub dismiss_after_seconds: u16,
     pub dismiss_on_outside_click: bool,
+    /// Open the flyout when the pointer rests at the top centre of a screen.
+    pub open_on_hover: bool,
 }
 
 impl Default for Settings {
@@ -169,6 +171,7 @@ impl Default for Settings {
             notification_hide_fullscreen: true,
             dismiss_after_seconds: 10,
             dismiss_on_outside_click: true,
+            open_on_hover: false,
         }
     }
 }
@@ -430,6 +433,10 @@ fn parse(document: &DocumentMut) -> (Settings, Vec<String>) {
                 .as_bool()
                 .map(|b| settings.dismiss_on_outside_click = b)
                 .is_some(),
+            "open_on_hover" => value
+                .as_bool()
+                .map(|b| settings.open_on_hover = b)
+                .is_some(),
             _ => {
                 warnings.push(format!("Unknown setting: {key}"));
                 continue;
@@ -458,6 +465,9 @@ mod tests {
         assert!(!settings.show_visualizer);
         let (enabled, warnings) = parse(&"show_visualizer = true".parse().unwrap());
         assert!(warnings.is_empty() && enabled.show_visualizer);
+        assert!(!settings.open_on_hover);
+        let (enabled, warnings) = parse(&"open_on_hover = true".parse().unwrap());
+        assert!(warnings.is_empty() && enabled.open_on_hover);
     }
 
     #[test]

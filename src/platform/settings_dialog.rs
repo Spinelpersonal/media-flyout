@@ -158,6 +158,11 @@ fn fields(s: &Settings) -> Vec<Field> {
             Check(s.dismiss_on_outside_click),
         ),
         Field(
+            "open_on_hover",
+            "Open from top centre of screen",
+            Check(s.open_on_hover),
+        ),
+        Field(
             "show_progress",
             "Show playback progress",
             Check(s.show_progress),

@@ -40,6 +40,8 @@ notification_hide_fullscreen = true
 # Set to 0 to keep the flyout open until explicitly dismissed.
 dismiss_after_seconds = 10
 dismiss_on_outside_click = true
+# Open the flyout when the pointer rests briefly at the top centre of a screen.
+open_on_hover = false
 
 # Opt in here, or use "Start with Windows" in the tray menu.
 autostart = false

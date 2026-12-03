@@ -24,9 +24,30 @@ pub(super) fn place(
     (left.saturating_add(x), top.saturating_add(y))
 }
 
+/// Whether a screen point is in the hover zone: the top two physical rows of a
+/// monitor, within `half_width` of its horizontal centre.
+pub(super) fn in_hover_zone(
+    monitor: (i32, i32, i32, i32),
+    point: (i32, i32),
+    half_width: i32,
+) -> bool {
+    let (left, top, right, _) = monitor;
+    let centre = left + (right - left) / 2;
+    point.1 >= top && point.1 <= top + 1 && (point.0 - centre).abs() <= half_width
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hover_zone_is_top_centre_of_each_monitor() {
+        let monitor = (-1920, 0, 0, 1080);
+        assert!(in_hover_zone(monitor, (-960, 0), 226));
+        assert!(in_hover_zone(monitor, (-1186, 1), 226));
+        assert!(!in_hover_zone(monitor, (-1187, 0), 226));
+        assert!(!in_hover_zone(monitor, (-960, 2), 226));
+        assert!(!in_hover_zone(monitor, (-960, -1), 226));
+    }
     #[test]
     fn respects_taskbar_work_area_and_negative_monitor_origin() {
         assert_eq!(

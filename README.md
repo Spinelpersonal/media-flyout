@@ -27,6 +27,7 @@ No account connection or Spotify Web API is required.
 - Dark, light, and system themes; rounded corners; short optional transitions.
 - Optional live acrylic background drawn by Windows behind the flyout and track notifications.
 - Configurable shortcuts, screen position, monitor, margin, and dismissal behavior.
+- Optional hover opening: rest the pointer at the top centre of any screen to show the flyout.
 - Native tray menu, single-instance operation, and opt-in Windows startup.
 
 The measured release used **22.94 MiB working set before first show** and
@@ -181,6 +182,7 @@ notification_position = "bottom-right"
 notification_hide_fullscreen = true
 dismiss_after_seconds = 10
 dismiss_on_outside_click = true
+open_on_hover = false
 autostart = false
 ```
 
