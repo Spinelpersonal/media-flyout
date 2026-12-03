@@ -132,12 +132,15 @@ mod tests {
                     let p = pixels.as_slice()[y * pixels.width() as usize + x];
                     [p.r, p.g, p.b]
                 };
-                assert_eq!(rgb(216, 137), expected);
+                // Play button fill, above its glyph.
+                assert_eq!(rgb(289, 137), expected);
+                // Volume track under the artwork: filled to 64%, then empty.
                 let bar = palette.get_accent_text();
-                assert_eq!(rgb(248, 121), [bar.red(), bar.green(), bar.blue()]);
+                assert_eq!(rgb(54, 144), [bar.red(), bar.green(), bar.blue()]);
                 let empty = palette.get_border();
-                assert_eq!(rgb(350, 121), [empty.red(), empty.green(), empty.blue()]);
-                assert_eq!(rgb(320, 164), [bar.red(), bar.green(), bar.blue()]);
+                assert_eq!(rgb(115, 144), [empty.red(), empty.green(), empty.blue()]);
+                // Timeline across the text column, filled to 75%.
+                assert_eq!(rgb(320, 119), [bar.red(), bar.green(), bar.blue()]);
                 for i in 0..crate::media::visualizer::BARS {
                     assert_eq!(rgb(26 + i * 4, 173), [bar.red(), bar.green(), bar.blue()]);
                 }

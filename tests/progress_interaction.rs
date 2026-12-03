@@ -36,7 +36,7 @@ fn application_volume_supports_pointer_and_keyboard_and_skips_unmatched_apps() {
     let result = muted.clone();
     flyout.on_toggle_mute(move || result.set(!result.get()));
     let pointer = |pressed, x| {
-        let position = LogicalPosition::new(x, 121.0);
+        let position = LogicalPosition::new(x, 144.0);
         let button = PointerEventButton::Left;
         window.dispatch_event(if pressed {
             WindowEvent::PointerPressed { position, button }
@@ -44,15 +44,16 @@ fn application_volume_supports_pointer_and_keyboard_and_skips_unmatched_apps() {
             WindowEvent::PointerReleased { position, button }
         });
     };
-    pointer(true, 245.0);
-    pointer(false, 245.0);
-    pointer(true, 224.0);
-    pointer(false, 224.0);
+    // Under the artwork: mute button at x 20-44, slider track at x 51-121.
+    pointer(true, 51.0);
+    pointer(false, 51.0);
+    pointer(true, 32.0);
+    pointer(false, 32.0);
     assert!(!muted.get() && value.get() == -1);
     flyout.set_volume_available(true);
-    pointer(true, 245.0);
+    pointer(true, 51.0);
     assert!(flyout.get_adjusting_volume());
-    pointer(false, 313.0);
+    pointer(false, 86.0);
     assert_eq!(value.get(), 50);
     assert!(!flyout.get_adjusting_volume());
     flyout.invoke_focus_source();
@@ -68,9 +69,9 @@ fn application_volume_supports_pointer_and_keyboard_and_skips_unmatched_apps() {
     assert_eq!(value.get(), 45);
     key(Key::RightArrow);
     assert_eq!(value.get(), 50);
-    pointer(true, 245.0);
+    pointer(true, 51.0);
     flyout.set_adjusting_volume(false); // Controller invalidates a drag on target change.
-    pointer(false, 381.0);
+    pointer(false, 121.0);
     assert_eq!(value.get(), 50);
 }
 
@@ -204,45 +205,45 @@ fn progress_click_drag_edges_cancellation_and_disabled_player() {
     };
 
     // The hit area extends above and below the thin visible track.
-    press(400.0, 160.0);
+    press(339.0, 110.0);
     assert!(flyout.get_seeking());
     assert_eq!(previews.borrow().last(), Some(&0.75));
     assert_eq!(*commits.borrow(), 0, "preview does not seek yet");
-    release(400.0, 160.0);
+    release(339.0, 110.0);
     assert_eq!(*commits.borrow(), 1, "click commits once");
 
-    press(368.0, 168.0);
-    move_to(336.0, 168.0);
+    press(289.0, 128.0);
+    move_to(239.0, 128.0);
     assert_eq!(previews.borrow().last(), Some(&0.25), "drag backwards");
-    move_to(440.0, 168.0);
+    move_to(440.0, 128.0);
     assert_eq!(previews.borrow().last(), Some(&1.0), "clamp beyond end");
-    move_to(290.0, 168.0);
+    move_to(150.0, 128.0);
     assert_eq!(previews.borrow().last(), Some(&0.0), "clamp before start");
     assert_eq!(*commits.borrow(), 1, "drag only previews");
-    release(290.0, 168.0);
+    release(150.0, 128.0);
     assert_eq!(*commits.borrow(), 2, "release outside commits once");
 
-    press(368.0, 168.0);
+    press(289.0, 128.0);
     flyout.set_seeking(false); // Controller cancels when the track/session changes.
-    release(400.0, 168.0);
+    release(339.0, 128.0);
     assert_eq!(*commits.borrow(), 2, "cancelled drags do not seek");
 
     flyout.set_can_seek(false);
     let preview_count = previews.borrow().len();
-    press(368.0, 168.0);
-    release(400.0, 168.0);
+    press(289.0, 128.0);
+    release(339.0, 128.0);
     assert_eq!(previews.borrow().len(), preview_count);
     assert_eq!(*commits.borrow(), 2, "unsupported players stay read-only");
 
     // A rejected seek or a settings warning must not replace a valid timeline.
     flyout.set_can_seek(true);
     flyout.set_status("This player did not accept seeking".into());
-    press(368.0, 168.0);
+    press(289.0, 128.0);
     assert!(
         flyout.get_seeking(),
         "status must leave progress interactive"
     );
-    release(400.0, 168.0);
+    release(339.0, 128.0);
     assert_eq!(
         *commits.borrow(),
         3,
@@ -269,29 +270,29 @@ fn shuffle_and_repeat_can_appear_and_disappear_independently() {
     flyout.on_cycle_repeat(move || count.set(count.get() + 1));
 
     let click = |x| {
-        let position = LogicalPosition::new(x, 153.0);
+        let position = LogicalPosition::new(x, 154.0);
         let button = PointerEventButton::Left;
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
     };
-    click(136.0);
-    click(286.0);
+    click(210.0);
+    click(368.0);
     assert_eq!((shuffle.get(), repeat.get()), (0, 0));
 
     flyout.set_can_shuffle(true);
     flyout.set_repeat_mode(RepeatState::One);
-    click(136.0);
-    click(286.0);
+    click(210.0);
+    click(368.0);
     assert_eq!((shuffle.get(), repeat.get()), (1, 1));
 
     flyout.set_can_shuffle(false);
-    click(136.0);
-    click(286.0);
+    click(210.0);
+    click(368.0);
     assert_eq!((shuffle.get(), repeat.get()), (1, 2));
 
     flyout.set_can_shuffle(true);
     flyout.set_repeat_mode(RepeatState::Unavailable);
-    click(136.0);
-    click(286.0);
+    click(210.0);
+    click(368.0);
     assert_eq!((shuffle.get(), repeat.get()), (2, 2));
 }

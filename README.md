@@ -91,9 +91,10 @@ button. In the session menu, use **Up/Down** to highlight a row and **Enter** or
 **Space** to select it. In an unpinned flyout, **Escape** closes the menu first. On the progress bar,
 **Left/Right** seeks five seconds within the player's supported range.
 
-**App volume** controls the selected application's Windows mixer session. Click
-the speaker to mute or unmute while keeping its volume level. Click the slider
-or drag and release to set the level. With the slider focused, **Left/Right**
+The speaker and slider under the artwork control the selected application's
+Windows mixer session. Click the speaker to mute or unmute while keeping its
+volume level. Click the slider or drag and release to set the level; the
+percentage appears above the slider while you hover, drag, or focus it. With the slider focused, **Left/Right**
 adjusts it by five percentage points. Moving the application's slider in Windows
 Volume Mixer also updates the flyout. Browser volume can affect several tabs.
 

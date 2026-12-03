@@ -240,17 +240,16 @@ export component Flyout inherits Window {
             text: root.artist; color: Palette.secondary; font-size: 13px;
             overflow: elide; wrap: no-wrap;
         }
-        if root.album != "" && root.album != root.track-title: Text {
+        // A status message takes the album's line while a timeline is shown.
+        if root.album != "" && root.album != root.track-title && (root.status == "" || !root.has-timeline): Text {
             x: 146px; y: 92px; width: 286px; height: 15px;
             text: root.album; color: Palette.muted; font-size: 11px;
             overflow: elide; wrap: no-wrap;
         }
-        Text {
-            x: 146px; y: 109px; width: 66px; height: 22px;
-            text: "App volume"; font-size: 11px; color: Palette.secondary; vertical-alignment: center;
-        }
+        // Application volume sits under the artwork: a mute button and a slider whose
+        // percentage appears above the thumb while it is hovered, dragged, or focused.
         ActionButton {
-            x: 212px; y: 109px; width: 24px; height: 22px; border-radius: 4px;
+            x: 20px; y: 133px; width: 24px; height: 22px; border-radius: 4px;
             enabled: root.volume-available && !root.session-menu;
             keyboard: root.keyboard-mode;
             label: root.app-muted ? "Unmute application" : "Mute application";
@@ -264,7 +263,7 @@ export component Flyout inherits Window {
             clicked => { root.toggle-mute(); }
         }
         Rectangle {
-            x: 240px; y: 109px; width: 146px; height: 22px; border-radius: 4px;
+            x: 46px; y: 133px; width: 80px; height: 22px; border-radius: 4px;
             background: transparent;
             border-color: Palette.text;
             border-width: volume-keys.enabled && volume-keys.has-focus ? 2px : 0px;
@@ -296,7 +295,7 @@ export component Flyout inherits Window {
                     height: 9px; width: 9px; border-radius: 5px; background: Palette.accent-text;
                 }
             }
-            TouchArea {
+            volume-touch := TouchArea {
                 enabled: root.volume-available && !root.session-menu;
                 mouse-cursor: pointer;
                 function preview() {
@@ -316,19 +315,26 @@ export component Flyout inherits Window {
                 }
                 moved => { if root.adjusting-volume { preview(); } }
             }
+            if root.volume-available && (volume-touch.has-hover || root.adjusting-volume || (volume-keys.enabled && volume-keys.has-focus)): Rectangle {
+                width: 36px; height: 18px; border-radius: 9px;
+                x: max(-26px, min(parent.width - self.width, 5px + (parent.width - 10px) * root.displayed-volume / 100 - self.width / 2));
+                y: -self.height - 2px;
+                background: Palette.elevated;
+                border-width: 1px; border-color: Palette.border;
+                Text {
+                    text: "\{root.displayed-volume}%";
+                    font-size: 10px; color: Palette.text;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
         }
-        Text {
-            x: 391px; y: 109px; width: 41px; height: 22px;
-            text: root.volume-available ? "\{root.displayed-volume}%" : "—";
-            font-size: 11px; color: Palette.muted; vertical-alignment: center;
-            horizontal-alignment: right;
-        }
+        // Playback row, centred under the track text and timeline.
         HorizontalLayout {
-            x: 122px;
-            y: 133px;
-            width: 178px;
+            x: 146px;
+            y: 132px;
+            width: 286px;
             height: 44px;
-            spacing: 2px;
+            spacing: 4px;
             alignment: center;
             if root.can-shuffle: PlaybackModeButton {
                 keyboard: root.keyboard-mode;
@@ -373,29 +379,33 @@ export component Flyout inherits Window {
             glyph: "\u{e711}";
             clicked => { root.dismiss(); }
         }
-        if root.status != "": Text {
-            x: root.has-timeline ? 20px : 302px;
-            y: root.has-timeline ? 178px : 132px;
-            width: 12px; height: 14px;
-            text: "\u{e7ba}";
-            font-family: "Segoe MDL2 Assets"; font-size: 10px;
-            color: Palette.warning; vertical-alignment: center;
+        // One status line in the text column: where the timeline would be when
+        // there is none, otherwise on the album line so progress stays usable.
+        if root.status != "": Rectangle {
+            x: 146px;
+            y: root.has-timeline ? 91px : 108px;
+            width: 286px;
+            height: root.has-timeline ? 16px : 22px;
+            Text {
+                x: 0px; width: 14px; height: parent.height;
+                text: "\u{e7ba}";
+                font-family: "Segoe MDL2 Assets"; font-size: 10px;
+                color: Palette.warning; vertical-alignment: center;
+            }
+            Text {
+                x: 14px; width: parent.width - 14px; height: parent.height;
+                text: root.status; color: Palette.warning; font-size: 11px;
+                overflow: elide; wrap: no-wrap; vertical-alignment: center;
+            }
         }
-        if root.status != "": Text {
-            x: root.has-timeline ? 34px : 316px;
-            y: root.has-timeline ? 178px : 132px;
-            width: root.has-timeline ? 398px : 116px;
-            height: root.has-timeline ? 15px : 44px;
-            text: root.status; color: Palette.warning; font-size: 11px; wrap: word-wrap;
-            overflow: elide; max-lines: root.has-timeline ? 1 : 3;
-        }
+        // Timeline across the text column: elapsed, seek bar, duration.
         if root.has-timeline: Rectangle {
-            x: 304px; y: 137px; width: 128px; height: 36px;
+            x: 146px; y: 107px; width: 286px; height: 24px;
             background: transparent;
-            Text { x: 0px; y: 0px; width: parent.width / 2; height: 14px; text: root.elapsed; font-size: 11px; color: Palette.muted; horizontal-alignment: left; }
-            Text { x: parent.width / 2; y: 0px; width: parent.width / 2; height: 14px; text: root.duration; font-size: 11px; color: Palette.muted; horizontal-alignment: right; }
+            Text { x: 0px; width: 38px; height: parent.height; text: root.elapsed; font-size: 11px; color: Palette.muted; horizontal-alignment: left; vertical-alignment: center; }
+            Text { x: parent.width - self.width; width: 38px; height: parent.height; text: root.duration; font-size: 11px; color: Palette.muted; horizontal-alignment: right; vertical-alignment: center; }
             Rectangle {
-                x: 0px; y: 16px; height: 20px; width: parent.width;
+                x: 43px; y: 0px; height: parent.height; width: 200px;
                 background: transparent;
                 border-radius: 4px;
                 border-color: Palette.text;
