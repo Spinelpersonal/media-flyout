@@ -104,9 +104,9 @@ DWM shows its flat fallback for windows that never activate, and the flyout is
 `WS_EX_NOACTIVATE`. The layered window keeps `LWA_ALPHA` for fades. DWM draws
 the accent blur under the whole window rectangle and ignores window regions, so
 with acrylic the 16px window region is removed. Windows 11's
-`DWMWCP_ROUND` (8px) corners and a `DWMWA_BORDER_COLOR` border in the theme
-border colour are used instead, and the card switches to an 8px radius with no
-border of its own. Earlier Windows versions keep square acrylic corners. High-contrast mode and Windows'
+`DWMWCP_ROUND` (8px) corners are used instead, with DWM's border turned off
+(`DWMWA_BORDER_COLOR` set to `DWMWA_COLOR_NONE`), and the card switches to an
+8px radius with no border of its own, so the edge is pure acrylic. Earlier Windows versions keep square acrylic corners. High-contrast mode and Windows'
 transparency-effects switch force the flat surface.
 
 The event loop blocks in `GetMessage` when there is no work. It updates Slint's

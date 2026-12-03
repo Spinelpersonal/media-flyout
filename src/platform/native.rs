@@ -87,6 +87,8 @@ type SetWindowCompositionAttribute =
 
 /// `DWMWA_COLOR_DEFAULT` for `DWMWA_BORDER_COLOR`: the system border colour.
 const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
+/// `DWMWA_COLOR_NONE` for `DWMWA_BORDER_COLOR`: no border at all.
+const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
 /// Set the Windows 11 corner style and border colour (`0x00BBGGRR`). Earlier
 /// Windows versions reject both attributes, leaving square acrylic corners.
@@ -559,8 +561,8 @@ impl NativeWindow {
     ///
     /// DWM draws the blur under the whole window rectangle and ignores the
     /// window region, so acrylic replaces the region with Windows 11's own
-    /// rounded corners and a DWM border in `border`, which follow the same edge.
-    pub fn set_glass(&self, mode: GlassMode, tint: [u8; 3], alpha: u8, border: [u8; 3]) -> bool {
+    /// rounded corners, with DWM's border turned off so the edge is pure acrylic.
+    pub fn set_glass(&self, mode: GlassMode, tint: [u8; 3], alpha: u8) -> bool {
         if self.notification
             || !mode.is_on()
             || high_contrast()
@@ -581,11 +583,7 @@ impl NativeWindow {
             return false;
         }
         self.glass_active.set(true);
-        set_dwm_corners(
-            self.hwnd.get(),
-            DWMWCP_ROUND,
-            u32::from_le_bytes([border[0], border[1], border[2], 0]),
-        );
+        set_dwm_corners(self.hwnd.get(), DWMWCP_ROUND, DWMWA_COLOR_NONE);
         // SAFETY: Removing the region of our own window; Windows owns no region afterwards.
         unsafe {
             SetWindowRgn(self.hwnd.get(), None, true);
