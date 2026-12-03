@@ -22,7 +22,13 @@ use slint::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::Gdi::*,
+        Graphics::{
+            Dwm::{
+                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
+                DWMWCP_DEFAULT, DWMWCP_ROUND, DwmSetWindowAttribute,
+            },
+            Gdi::*,
+        },
         System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
@@ -78,6 +84,30 @@ struct CompositionAttributeData {
 
 type SetWindowCompositionAttribute =
     unsafe extern "system" fn(HWND, *mut CompositionAttributeData) -> windows::core::BOOL;
+
+/// `DWMWA_COLOR_DEFAULT` for `DWMWA_BORDER_COLOR`: the system border colour.
+const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
+
+/// Set the Windows 11 corner style and border colour (`0x00BBGGRR`). Earlier
+/// Windows versions reject both attributes, leaving square acrylic corners.
+fn set_dwm_corners(hwnd: HWND, corners: DWM_WINDOW_CORNER_PREFERENCE, border: u32) {
+    // SAFETY: Both attribute values are live 4-byte values for the duration of
+    // each call, matching the sizes DWM expects for these attributes.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corners as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
 
 /// Pack an RGB tint and its opacity into the accent policy's `0xAABBGGRR` colour.
 fn accent_color([red, green, blue]: [u8; 3], alpha: u8) -> u32 {
@@ -526,7 +556,11 @@ impl NativeWindow {
     /// Returns false when the flat surface must be used instead: for the
     /// notification popup, in high-contrast mode, when Windows transparency
     /// effects are off, or when the composition call is unavailable.
-    pub fn set_glass(&self, mode: GlassMode, tint: [u8; 3], alpha: u8) -> bool {
+    ///
+    /// DWM draws the blur under the whole window rectangle and ignores the
+    /// window region, so acrylic replaces the region with Windows 11's own
+    /// rounded corners and a DWM border in `border`, which follow the same edge.
+    pub fn set_glass(&self, mode: GlassMode, tint: [u8; 3], alpha: u8, border: [u8; 3]) -> bool {
         if self.notification
             || !mode.is_on()
             || high_contrast()
@@ -547,6 +581,15 @@ impl NativeWindow {
             return false;
         }
         self.glass_active.set(true);
+        set_dwm_corners(
+            self.hwnd.get(),
+            DWMWCP_ROUND,
+            u32::from_le_bytes([border[0], border[1], border[2], 0]),
+        );
+        // SAFETY: Removing the region of our own window; Windows owns no region afterwards.
+        unsafe {
+            SetWindowRgn(self.hwnd.get(), None, true);
+        }
         self.request_redraw();
         true
     }
@@ -554,6 +597,8 @@ impl NativeWindow {
     pub fn clear_glass(&self) {
         if self.glass_active.replace(false) {
             set_accent(self.hwnd.get(), ACCENT_DISABLED, 0);
+            set_dwm_corners(self.hwnd.get(), DWMWCP_DEFAULT, DWMWA_COLOR_DEFAULT);
+            self.round_corners();
             self.request_redraw();
         }
     }
@@ -726,6 +771,10 @@ impl NativeWindow {
     }
 
     fn round_corners(&self) {
+        if self.glass_active.get() {
+            // DWM rounds the acrylic window itself; a region would disable that.
+            return;
+        }
         let size = self.size.get();
         let radius = (32.0 * self.window.scale_factor()) as i32;
         // SAFETY: A successful SetWindowRgn transfers region ownership to Windows.

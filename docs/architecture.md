@@ -101,8 +101,12 @@ regions to transparent, so partial repaints still work. DWM composites the live
 blur under every pixel whose alpha is below 255. The app never reads screen
 pixels. The documented `DWMWA_SYSTEMBACKDROP_TYPE` acrylic is not used because
 DWM shows its flat fallback for windows that never activate, and the flyout is
-`WS_EX_NOACTIVATE`. The layered window keeps `LWA_ALPHA` for fades, and the
-rounded window region clips the blur. High-contrast mode and Windows'
+`WS_EX_NOACTIVATE`. The layered window keeps `LWA_ALPHA` for fades. DWM draws
+the accent blur under the whole window rectangle and ignores window regions, so
+with acrylic the 16px window region is removed. Windows 11's
+`DWMWCP_ROUND` (8px) corners and a `DWMWA_BORDER_COLOR` border in the theme
+border colour are used instead, and the card switches to an 8px radius with no
+border of its own. Earlier Windows versions keep square acrylic corners. High-contrast mode and Windows'
 transparency-effects switch force the flat surface.
 
 The event loop blocks in `GetMessage` when there is no work. It updates Slint's

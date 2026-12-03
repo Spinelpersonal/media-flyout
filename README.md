@@ -154,7 +154,8 @@ blurred, theme-tinted background. Windows' compositor draws the blur every frame
 so video or windows moving behind the flyout show through live, including while
 it is pinned. **Acrylic see-through (%)** sets how much of the blur shows
 through the theme colour: 0 is solid, 100 is only the blur, and the default is
-40. Changes apply as soon as you save. The flyout uses its flat surface instead when Windows
+40. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
+because Windows can only clip the blur to that shape. Changes apply as soon as you save. The flyout uses its flat surface instead when Windows
 **Transparency effects** are off or high-contrast mode is on.
 
 ```toml

@@ -190,8 +190,10 @@ export component Flyout inherits Window {
 
     Rectangle {
         x: 0px; y: 0px; width: parent.width; height: parent.height;
-        border-radius: 16px;
-        border-width: 1px;
+        // With acrylic, Windows clips the window to its own 8px rounded corners
+        // and draws the border along that edge, so the card matches it.
+        border-radius: root.glass-active ? 8px : 16px;
+        border-width: root.glass-active ? 0px : 1px;
         border-color: Palette.border;
         background: root.glass-active ? transparent : Palette.surface;
 

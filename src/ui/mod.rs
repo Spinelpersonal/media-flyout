@@ -326,12 +326,14 @@ impl Controller {
             let settings = &self.config.borrow().settings;
             (settings.glass, settings.acrylic_transparency)
         };
-        let surface = self.flyout.global::<Palette>().get_surface();
+        let palette = self.flyout.global::<Palette>();
+        let rgb = |color: slint::Color| [color.red(), color.green(), color.blue()];
         let active = mode.is_on()
             && self.native.set_glass(
                 mode,
-                [surface.red(), surface.green(), surface.blue()],
+                rgb(palette.get_surface()),
                 config::acrylic_tint_alpha(transparency),
+                rgb(palette.get_border()),
             );
         if !active {
             self.native.clear_glass();
