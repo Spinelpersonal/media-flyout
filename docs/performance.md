@@ -43,19 +43,15 @@ implementation emitted no capture warnings.
 | --- | ---: | ---: | ---: | ---: |
 | off | 19.84 MiB | 1.93 MiB | 22.59 MiB | 2.81 MiB |
 | frosted | 19.83 MiB | 1.93 MiB | 28.04 MiB | 4.43 MiB |
-| liquid | 19.82 MiB | 1.91 MiB | 28.59 MiB | 4.98 MiB |
 
 Total working set is `WorkingSet64`. Private working set comes from the
 `\Process V2(*)\Working Set - Private` performance counter, which matches Task
 Manager's default Memory column. Hidden rows are nearly identical because the
 snapshot, blurred image, composited layer, and UI layer are released on
-dismissal; only the small liquid rim cache is retained. The hidden samples were
-taken before the first show, so they do not include allocator pages that the
-process keeps resident after a glass layer has been freed; in a later spot check
-those retained pages left liquid at roughly 4.5 MiB above the off baseline.
-While visible, frosted
-adds about 5.5 MiB of total working set and 1.6 MiB of private working set;
-liquid adds about 6.0 MiB and 2.2 MiB. The larger total includes shared graphics
+dismissal. The hidden samples were taken before the first show, so they do not
+include allocator pages that the process keeps resident after a glass layer has
+been freed. While visible, frosted adds about 5.5 MiB of total working set and
+1.6 MiB of private working set. The larger total includes shared graphics
 pages touched by the one-time GDI capture, so private working set is the better
 measure of the app's own cost. The 22.59 MiB off/visible figure is lower than the
 25.73 MiB recorded above because no artwork or playback metadata was active in

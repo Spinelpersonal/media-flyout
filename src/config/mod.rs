@@ -67,7 +67,6 @@ pub enum GlassMode {
     #[default]
     Off,
     Frosted,
-    Liquid,
 }
 
 impl GlassMode {
@@ -75,7 +74,6 @@ impl GlassMode {
         match value {
             "off" => Some(Self::Off),
             "frosted" => Some(Self::Frosted),
-            "liquid" => Some(Self::Liquid),
             _ => None,
         }
     }
@@ -512,11 +510,7 @@ mod tests {
         let (default, warnings) = parse(&DocumentMut::new());
         assert!(warnings.is_empty());
         assert_eq!(default.glass, GlassMode::Off);
-        for (name, expected) in [
-            ("off", GlassMode::Off),
-            ("frosted", GlassMode::Frosted),
-            ("liquid", GlassMode::Liquid),
-        ] {
+        for (name, expected) in [("off", GlassMode::Off), ("frosted", GlassMode::Frosted)] {
             let (settings, warnings) = parse(&format!("glass = '{name}'").parse().unwrap());
             assert!(warnings.is_empty());
             assert_eq!(settings.glass, expected);
@@ -530,6 +524,9 @@ mod tests {
         assert_eq!(settings.glass, GlassMode::Off);
         assert_eq!(settings.theme, Theme::Light);
         assert!(!settings.show_progress);
+        let (settings, warnings) = parse(&"glass = 'liquid'".parse().unwrap());
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(settings.glass, GlassMode::Off);
         let (settings, warnings) = parse(&"glass = true".parse().unwrap());
         assert_eq!(warnings.len(), 1);
         assert_eq!(settings.glass, GlassMode::Off);

@@ -97,8 +97,7 @@ With glass enabled, Slint renders into a separate premultiplied-alpha layer whil
 the root surface stays transparent, and the UI layer is composited over an opaque
 CPU-blurred snapshot of the desktop. The snapshot is captured with `BitBlt`
 before the window is shown, downsampled, blurred, and tinted in physical pixels.
-Liquid mode adds a cached signed-distance displacement and rim table. The
-snapshot, blurred image, and UI layer are released on dismissal. There is no DWM
+The snapshot, blurred image, and UI layer are released on dismissal. There is no DWM
 acrylic, GPU compositor, or new rendering dependency, and high-contrast mode
 forces the flat surface.
 

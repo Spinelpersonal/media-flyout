@@ -104,15 +104,10 @@ fn fields(s: &Settings) -> Vec<Field> {
             "glass",
             "Glass background",
             Choice(
-                &[
-                    ("Off", "off"),
-                    ("Frosted (snapshot)", "frosted"),
-                    ("Liquid glass (snapshot)", "liquid"),
-                ],
+                &[("Off", "off"), ("Frosted (snapshot)", "frosted")],
                 match s.glass {
                     GlassMode::Off => 0,
                     GlassMode::Frosted => 1,
-                    GlassMode::Liquid => 2,
                 },
             ),
         ),

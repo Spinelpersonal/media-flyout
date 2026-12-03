@@ -57,21 +57,10 @@ struct Fade {
     to: u8,
 }
 
-struct LiquidCache {
-    width: u16,
-    height: u16,
-    radius: u16,
-    strength: u16,
-    light: bool,
-    layers: glass::LiquidLayers,
-}
-
 struct GlassState {
     blurred: glass::Blurred,
     margin: f32,
     style: glass::Style,
-    liquid: bool,
-    light: bool,
 }
 
 /// The lyrics panel can grow the window below its collapsed height. Capture
@@ -318,7 +307,6 @@ pub struct NativeWindow {
     glass_layer: RefCell<Option<Vec<Pixel>>>,
     glass_state: RefCell<Option<GlassState>>,
     glass_ui: RefCell<Vec<PremultipliedRgbaColor>>,
-    glass_cache: RefCell<Option<LiquidCache>>,
     glass_active: Cell<bool>,
     force_full_redraw: Cell<bool>,
     glass_warned: Cell<bool>,
@@ -362,7 +350,6 @@ impl NativeWindow {
             glass_layer: RefCell::default(),
             glass_state: RefCell::default(),
             glass_ui: RefCell::default(),
-            glass_cache: RefCell::default(),
             glass_active: Cell::new(false),
             force_full_redraw: Cell::new(false),
             glass_warned: Cell::new(false),
@@ -509,9 +496,6 @@ impl NativeWindow {
             return false;
         }
         self.release_glass_buffers();
-        if mode == GlassMode::Frosted {
-            *self.glass_cache.borrow_mut() = None;
-        }
         let size = self.size.get();
         let scale = self.window.scale_factor();
         let margin = (16.0 * scale).round() as i32;
@@ -545,10 +529,7 @@ impl NativeWindow {
             style: glass::Style {
                 tint,
                 tint_amount: if light { 0.64 } else { 0.72 },
-                chromatic: if mode == GlassMode::Liquid { 0.07 } else { 0.0 },
             },
-            liquid: mode == GlassMode::Liquid,
-            light,
         });
         let Some(layer) = self.compose_glass_layer(width, height) else {
             return self.glass_failed("cannot compose the glass layer");
@@ -578,59 +559,17 @@ impl NativeWindow {
     fn compose_glass_layer(&self, width: usize, height: usize) -> Option<Vec<Pixel>> {
         let state = self.glass_state.borrow();
         let state = state.as_ref()?;
-        if state.liquid {
-            let scale = self.window.scale_factor();
-            let radius = (16.0 * scale).round().max(1.0) as u16;
-            let strength = (6.0 * scale).round().max(1.0) as u16;
-            let mut cache = self.glass_cache.borrow_mut();
-            let stale = cache.as_ref().is_none_or(|cached| {
-                cached.width != width as u16
-                    || cached.height != height as u16
-                    || cached.radius != radius
-                    || cached.strength != strength
-                    || cached.light != state.light
-            });
-            if stale {
-                *cache = Some(LiquidCache {
-                    width: width as u16,
-                    height: height as u16,
-                    radius,
-                    strength,
-                    light: state.light,
-                    layers: glass::LiquidLayers {
-                        displacement: glass::displacement_table(
-                            width,
-                            height,
-                            f32::from(radius),
-                            f32::from(strength),
-                        ),
-                        rim: glass::rim_overlay(width, height, f32::from(radius), state.light),
-                    },
-                });
-            }
-            Some(glass::compose(
-                &state.blurred,
-                width,
-                height,
-                state.margin,
-                state.style,
-                cache.as_ref().map(|cached| &cached.layers),
-            ))
-        } else {
-            Some(glass::compose(
-                &state.blurred,
-                width,
-                height,
-                state.margin,
-                state.style,
-                None,
-            ))
-        }
+        Some(glass::compose(
+            &state.blurred,
+            width,
+            height,
+            state.margin,
+            state.style,
+        ))
     }
 
     pub fn clear_glass(&self) {
         self.release_glass_buffers();
-        *self.glass_cache.borrow_mut() = None;
     }
 
     pub fn glass_active(&self) -> bool {
