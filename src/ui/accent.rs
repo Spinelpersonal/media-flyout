@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn rendered_controls_apply_each_colour_mode_in_both_themes() {
-        use crate::ui::Flyout;
+        use crate::ui::{Flyout, Style};
         use slint::{
             ComponentHandle, PhysicalSize, PlatformError,
             platform::{
@@ -102,6 +102,8 @@ mod tests {
             ]))
             .into(),
         );
+        // Colour changes fade like hovers; sample the settled colours.
+        flyout.global::<Style>().set_motion(false);
         flyout.show().unwrap();
         let palette = flyout.global::<Palette>();
         flyout.set_volume_available(true);

@@ -314,6 +314,9 @@ impl Controller {
     fn apply_theme(&self) {
         let light = self.light_theme();
         self.flyout.global::<Palette>().set_light(light);
+        let style = self.flyout.global::<Style>();
+        style.set_motion(self.native.animations_enabled());
+        style.set_icon_font(platform::icon_font().into());
         self.apply_glass();
         if let Some(popup) = self.notification.borrow().as_ref() {
             popup.set_theme(light, &self.config.borrow().settings);

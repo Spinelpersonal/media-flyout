@@ -1,4 +1,4 @@
-use super::{Controller, Palette, TrackNotification, accent, apply_glass, artwork_image};
+use super::{Controller, Palette, Style, TrackNotification, accent, apply_glass, artwork_image};
 use crate::{
     config::Settings,
     media::{Artwork, Snapshot, notifications::TrackStart},
@@ -17,6 +17,9 @@ impl Popup {
     pub fn set_theme(&self, light: bool, settings: &Settings) {
         let palette = self.component.global::<Palette>();
         palette.set_light(light);
+        self.component
+            .global::<Style>()
+            .set_icon_font(crate::platform::icon_font().into());
         accent::apply(&palette, settings, None);
         let glass = apply_glass(&self.native, &palette, settings);
         self.component.set_glass_active(glass);

@@ -146,6 +146,25 @@ pub fn transparency_effects_enabled() -> bool {
     personalize_value(w!("EnableTransparency")).is_none_or(|value| value != 0)
 }
 
+/// Icon font for the UI: Segoe Fluent Icons where installed (Windows 11),
+/// otherwise Segoe MDL2 Assets (Windows 10). Both use the same code points
+/// for the glyphs the flyout draws.
+pub fn icon_font() -> &'static str {
+    static FONT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        icon_font_in(&Path::new(&windows).join("Fonts"))
+    })
+}
+
+fn icon_font_in(fonts: &Path) -> &'static str {
+    if fonts.join("SegoeIcons.ttf").is_file() {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
 pub fn show_error(message: &str) {
     let message = wide(OsStr::new(message));
     // SAFETY: Both strings are null terminated and valid through the modal call.
@@ -162,6 +181,16 @@ pub fn show_error(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn icon_font_prefers_fluent_icons_when_installed() {
+        let fonts = std::env::temp_dir().join(format!("flyout-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&fonts).unwrap();
+        assert_eq!(icon_font_in(&fonts), "Segoe MDL2 Assets");
+        std::fs::write(fonts.join("SegoeIcons.ttf"), b"").unwrap();
+        assert_eq!(icon_font_in(&fonts), "Segoe Fluent Icons");
+        std::fs::remove_dir_all(&fonts).unwrap();
+    }
+
     #[test]
     fn startup_paths_are_quoted_and_bounded() {
         assert_eq!(

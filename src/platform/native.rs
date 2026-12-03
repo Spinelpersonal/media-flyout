@@ -709,6 +709,11 @@ impl NativeWindow {
         }
     }
 
+    /// Whether transitions run: the app's setting and Windows' client-area animations.
+    pub fn animations_enabled(&self) -> bool {
+        self.animation_enabled.get()
+    }
+
     pub fn glass_active(&self) -> bool {
         self.glass_active.get()
     }

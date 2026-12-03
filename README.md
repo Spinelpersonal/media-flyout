@@ -201,8 +201,10 @@ autostart = false
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |
 | `dismiss_after_seconds` | 0–600; `0` disables the timeout |
 
-The remaining options are booleans. Animations also respect Windows' client-area
-animation setting. Unsupported, missing, or unreliable timelines are omitted.
+The remaining options are booleans. `animations` covers the show and hide fades and
+the short hover and colour fades on controls; all of them also respect Windows'
+client-area animation setting. Icons use Segoe Fluent Icons on Windows 11 and
+Segoe MDL2 Assets on Windows 10. Unsupported, missing, or unreliable timelines are omitted.
 Progress is estimated between Windows events and clamps to the duration. Click
 the progress bar or drag it to seek forward or backward. Dragging previews the
 target time and seeks when released, within the player's supported seek range.
