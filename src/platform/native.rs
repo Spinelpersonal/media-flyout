@@ -58,21 +58,51 @@ const HOVER_DWELL_TICKS: u8 = 3;
 type Task = Box<dyn FnOnce() + Send>;
 type EventHandler = Rc<dyn Fn(NativeEvent)>;
 
-/// Duration of the hover entrance, which slides in from above the screen.
-const ENTRANCE_SECONDS: f32 = 0.28;
-/// Entrance slide in logical pixels when the flyout can't emerge from the
+/// Duration of the flyout's slide in or out.
+const SLIDE_SECONDS: f32 = 0.28;
+/// Slide distance in logical pixels when the flyout can't emerge from the
 /// monitor's top edge: another monitor lies above, or it is placed at the bottom.
 const ENTRANCE_SHORT_SLIDE: f32 = 24.0;
 
-/// Hover entrance: the full-size window slides down from `start_top` to its
-/// placement while fading in. Only position and opacity change per frame, so
-/// DWM recomposes the existing surface; nothing is resized, resampled, or repainted.
+/// Flyout show and hide: the full-size window slides down from `start_top` to
+/// its placement while fading in, and an exit plays the same entrance backwards.
+/// Only position and opacity change per frame, so DWM recomposes the existing
+/// surface; nothing is resized, resampled, or repainted.
 #[derive(Clone, Copy)]
-struct Entrance {
+struct Slide {
     started: Instant,
-    /// Final position in physical pixels: left, top.
+    /// Placement in physical pixels: left, top.
     target: (i32, i32),
     start_top: i32,
+    /// Plays backwards and hides the window when done.
+    exiting: bool,
+}
+
+impl Slide {
+    /// Fraction of the slide's duration elapsed at `now`, from 0 to 1.
+    fn elapsed(&self, now: Instant) -> f32 {
+        (now.saturating_duration_since(self.started).as_secs_f32() / SLIDE_SECONDS).min(1.0)
+    }
+
+    /// The same slide heading the other way from where it is at `now`, so a
+    /// reopen during an exit (or a close during an entrance) doesn't jump.
+    fn reversed(self, now: Instant) -> Self {
+        let remaining = 1.0 - self.elapsed(now);
+        Self {
+            started: now
+                .checked_sub(Duration::from_secs_f32(remaining * SLIDE_SECONDS))
+                .unwrap_or(now),
+            exiting: !self.exiting,
+            ..self
+        }
+    }
+
+    /// Top edge and opacity at `now`.
+    fn frame(&self, now: Instant) -> (i32, u8) {
+        let elapsed = self.elapsed(now);
+        let progress = if self.exiting { 1.0 - elapsed } else { elapsed };
+        entrance_frame(self.start_top, self.target.1, progress)
+    }
 }
 
 /// Top edge where the entrance starts. The flyout emerges from the monitor's
@@ -474,10 +504,9 @@ pub struct NativeWindow {
     hover_ticks: Cell<u8>,
     hover_latched: Cell<bool>,
     hover_monitor: Cell<Option<HMONITOR>>,
-    entrance_requested: Cell<bool>,
-    entrance: Cell<Option<Entrance>>,
+    slide: Cell<Option<Slide>>,
     fade: Cell<Option<Fade>>,
-    /// Runs only while a fade or entrance is in progress.
+    /// Runs only while a fade or slide is in progress.
     frame_clock: RefCell<Option<Arc<FrameClock>>>,
     glass_active: Cell<bool>,
     glass_warned: Cell<bool>,
@@ -522,8 +551,7 @@ impl NativeWindow {
             hover_ticks: Cell::new(0),
             hover_latched: Cell::new(true),
             hover_monitor: Cell::new(None),
-            entrance_requested: Cell::new(false),
-            entrance: Cell::new(None),
+            slide: Cell::new(None),
             fade: Cell::new(None),
             frame_clock: RefCell::new(None),
             glass_active: Cell::new(false),
@@ -719,7 +747,7 @@ impl NativeWindow {
     }
 
     pub fn finish_transition(&self) {
-        self.end_entrance();
+        self.end_slide();
         self.fade.set(None);
         self.stop_frame_clock();
         // SAFETY: The layered window belongs to this UI thread.
@@ -745,10 +773,10 @@ impl NativeWindow {
             let _ = UpdateWindow(self.hwnd.get());
         }
         let now = Instant::now();
-        if let Some(entrance) = self.entrance.get() {
-            self.entrance.set(Some(Entrance {
+        if let Some(slide) = self.slide.get() {
+            self.slide.set(Some(Slide {
                 started: now,
-                ..entrance
+                ..slide
             }));
         }
         if let Some(fade) = self.fade.get() {
@@ -796,13 +824,12 @@ impl NativeWindow {
         self.advance_fade();
     }
 
-    /// Set up the hover entrance from the window's current, final placement and
-    /// move the still hidden window to its first frame. Returns false if it
-    /// cannot run, so the caller falls back to a fade.
-    fn begin_entrance(&self) -> bool {
-        let Some(monitor) = self.hover_monitor.get() else {
-            return false;
-        };
+    /// Set up a slide from the window's current, final placement and move the
+    /// window to its first frame: off screen and transparent for an entrance,
+    /// in place for an exit. Returns false if it cannot run, so the caller
+    /// falls back to a fade.
+    fn begin_slide(&self, exiting: bool) -> bool {
+        let monitor = self.monitor();
         let mut rect = RECT::default();
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -841,34 +868,44 @@ impl NativeWindow {
             (ENTRANCE_SHORT_SLIDE * self.window.scale_factor()).round() as i32,
         );
         self.fade.set(None);
-        self.entrance.set(Some(Entrance {
-            started: Instant::now(),
+        let now = Instant::now();
+        let slide = Slide {
+            started: now,
             target: (rect.left, rect.top),
             start_top,
-        }));
-        let (top, opacity) = entrance_frame(start_top, rect.top, 0.0);
+            exiting,
+        };
+        self.slide.set(Some(slide));
+        let (top, opacity) = slide.frame(now);
         self.apply_frame((rect.left, top), opacity);
         true
     }
 
-    fn advance_entrance(&self) {
-        let Some(entrance) = self.entrance.get() else {
+    fn advance_slide(&self) {
+        let Some(slide) = self.slide.get() else {
             return;
         };
-        let progress = entrance.started.elapsed().as_secs_f32() / ENTRANCE_SECONDS;
-        if progress >= 1.0 {
-            self.end_entrance();
+        let now = Instant::now();
+        if slide.elapsed(now) >= 1.0 {
+            self.end_slide();
             self.stop_frame_clock();
             return;
         }
-        let (top, opacity) = entrance_frame(entrance.start_top, entrance.target.1, progress);
-        self.apply_frame((entrance.target.0, top), opacity);
+        let (top, opacity) = slide.frame(now);
+        self.apply_frame((slide.target.0, top), opacity);
     }
 
-    /// Jump to the final placement at full opacity if an entrance is running.
-    fn end_entrance(&self) {
-        if let Some(entrance) = self.entrance.take() {
-            self.apply_frame(entrance.target, 255);
+    /// Jump to the end of a running slide: in place at full opacity, or hidden
+    /// for an exit. The hidden window is left in place at full opacity.
+    fn end_slide(&self) {
+        if let Some(slide) = self.slide.take() {
+            if slide.exiting {
+                // SAFETY: Hides our own window on its owning thread.
+                unsafe {
+                    let _ = ShowWindow(self.hwnd.get(), SW_HIDE);
+                }
+            }
+            self.apply_frame(slide.target, 255);
         }
     }
 
@@ -898,12 +935,12 @@ impl NativeWindow {
     }
 
     fn advance_fade(&self) {
-        if self.entrance.get().is_some() {
-            self.advance_entrance();
+        if self.slide.get().is_some() {
+            self.advance_slide();
             return;
         }
         let Some(fade) = self.fade.get() else {
-            // Ended elsewhere, e.g. by a DPI change mid-entrance; don't keep ticking.
+            // Ended elsewhere, e.g. by a DPI change mid-slide; don't keep ticking.
             self.stop_frame_clock();
             return;
         };
@@ -1035,9 +1072,7 @@ impl NativeWindow {
             self.hover_latched.set(true);
             self.hover_ticks.set(0);
             self.hover_monitor.set(Some(monitor));
-            self.entrance_requested.set(true);
             self.emit(NativeEvent::Hover);
-            self.entrance_requested.set(false);
             if !self.visible.get() {
                 self.hover_monitor.set(None);
             }
@@ -1081,15 +1116,18 @@ impl NativeWindow {
                     (f32::from(margin) * self.window.scale_factor()) as i32,
                     position,
                 );
-                let _ = SetWindowPos(
-                    self.hwnd.get(),
-                    Some(HWND_TOPMOST),
-                    left,
-                    top,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE,
-                );
+                // A running slide owns the position; retarget it, and its next
+                // frame moves there, instead of jumping mid-animation.
+                let mut moving = SWP_NOSIZE | SWP_NOACTIVATE;
+                if let Some(slide) = self.slide.get() {
+                    self.slide.set(Some(Slide {
+                        target: (left, top),
+                        start_top: slide.start_top + (top - slide.target.1),
+                        ..slide
+                    }));
+                    moving |= SWP_NOMOVE;
+                }
+                let _ = SetWindowPos(self.hwnd.get(), Some(HWND_TOPMOST), left, top, 0, 0, moving);
             }
         }
     }
@@ -1254,9 +1292,6 @@ impl WindowAdapter for NativeWindow {
             self.request_redraw();
             return Ok(());
         }
-        // A hide or re-show during the entrance continues from the final size.
-        self.end_entrance();
-        let entrance = visible && !was_visible && self.entrance_requested.take();
         if visible {
             self.position_at_top();
             self.request_redraw();
@@ -1288,8 +1323,20 @@ impl WindowAdapter for NativeWindow {
                     }
                 }
             }
-            if entrance && self.animation_enabled.get() && self.begin_entrance() {
-                let _ = ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE);
+            let slide = self.slide.get().filter(|_| self.animation_enabled.get());
+            if let Some(slide) = slide {
+                // Reopened mid-exit or closed mid-entrance: turn around in place.
+                if slide.exiting == visible {
+                    self.slide.set(Some(slide.reversed(Instant::now())));
+                }
+                self.start_frame_clock();
+            } else if was_visible != visible
+                && self.animation_enabled.get()
+                && self.begin_slide(!visible)
+            {
+                if visible {
+                    let _ = ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE);
+                }
                 self.start_transition_clock();
             } else if self.animation_enabled.get()
                 && (was_visible != visible || self.fade.get().is_some())
@@ -1532,7 +1579,7 @@ unsafe extern "system" fn window_proc(
                 }
             }
             WM_DPICHANGED => {
-                window.end_entrance();
+                window.end_slide();
                 let size = window.size.get().to_logical(window.window.scale_factor());
                 let scale = (wparam.0 as u16) as f32 / 96.0;
                 window.dispatch(WindowEvent::ScaleFactorChanged {
@@ -1670,6 +1717,32 @@ mod tests {
         assert_eq!(entrance_start(1100, 196, 1080, false, 24), 1080);
         assert_eq!(entrance_start(800, 196, 0, false, 24), 776);
         assert_eq!(entrance_start(-5, 196, -10, false, 24), -10);
+    }
+
+    #[test]
+    fn exit_plays_the_entrance_backwards_and_turns_around_in_place() {
+        let started = Instant::now();
+        let at = |fraction: f32| started + Duration::from_secs_f32(fraction * SLIDE_SECONDS);
+        let entrance = Slide {
+            started,
+            target: (100, 60),
+            start_top: -136,
+            exiting: false,
+        };
+        let exit = Slide {
+            exiting: true,
+            ..entrance
+        };
+        assert_eq!(exit.frame(at(0.0)), (60, 255), "leaves from its placement");
+        assert_eq!(exit.frame(at(1.0)), (-136, 0), "ends off screen");
+        assert_eq!(exit.frame(at(0.3)), entrance.frame(at(0.7)));
+        // Reopening 30% into the exit continues from the same frame, heading in.
+        let reopened = exit.reversed(at(0.3));
+        assert!(!reopened.exiting);
+        let (top, opacity) = reopened.frame(at(0.3));
+        let (expected_top, expected_opacity) = exit.frame(at(0.3));
+        assert!((top - expected_top).abs() <= 1 && opacity.abs_diff(expected_opacity) <= 1);
+        assert_eq!(reopened.frame(at(0.6)), (60, 255));
     }
 
     #[test]

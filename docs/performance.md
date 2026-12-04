@@ -98,8 +98,8 @@ is no GPU rendering framework, browser runtime, permanent frame loop, config-fil
 polling, or media polling timer. Opaque surfaces keep rendering predictable.
 
 Recurring UI timers include visible input checks (20 Hz), visible advancing
-progress (1 Hz), and brief transitions (about 120 ms, or 280 ms for a hover
-entrance, paced by the display refresh). Auto-dismiss
+progress (1 Hz), and brief transitions (about 120 ms, or 280 ms for the flyout
+sliding in and out, paced by the display refresh). Auto-dismiss
 uses one deadline. Hidden idle operation blocks on native messages and worker
 notifications. Album pixels and pending work are bounded; system font and renderer
 caches are retained to keep reopening responsive.

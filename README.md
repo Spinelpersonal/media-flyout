@@ -201,7 +201,7 @@ autostart = false
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |
 | `dismiss_after_seconds` | 0–600; `0` disables the timeout |
 
-The remaining options are booleans. `animations` covers the show and hide fades and
+The remaining options are booleans. `animations` covers the flyout sliding in and out, notification fades, and
 the short hover and colour fades on controls; all of them also respect Windows'
 client-area animation setting. Icons use Segoe Fluent Icons on Windows 11 and
 Segoe MDL2 Assets on Windows 10. Unsupported, missing, or unreliable timelines are omitted.

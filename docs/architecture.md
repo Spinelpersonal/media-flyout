@@ -130,13 +130,15 @@ input can be missed. With `open_on_hover`, a 100 ms pointer
 check runs **only while hidden**. Three consecutive samples in the top two rows
 of a monitor, within half the flyout's width of its centre, open the flyout on
 that monitor. Held mouse buttons (Snap Layouts drags) and fullscreen foreground
-windows suppress it, and the pointer must leave the zone before it can reopen. A hover opening replaces the
-alpha fade with a 280 ms entrance: the full-size window starts just above the
-monitor and slides down to its placement while fading in. If another monitor
+windows suppress it, and the pointer must leave the zone before it can reopen. Showing
+the flyout plays a 280 ms entrance: the full-size window starts just above the
+monitor and slides down to its placement while fading in. Hiding plays the same
+entrance backwards, so it slides back out of the screen. Reopening during the exit,
+or closing during the entrance, turns around from the current frame. If another monitor
 lies directly above, or the flyout is placed at the bottom, it slides only 24
 logical pixels and stays on its monitor. Each frame only moves the window and
 sets its alpha, so DWM recomposes the existing surface; nothing is rendered,
-resized, or painted per frame. Fades and the entrance paint their first frame
+resized, or painted per frame. Track notifications keep a 120 ms alpha fade. Fades and slides paint their first frame
 before their clock starts, then run on display-paced frames: a helper thread
 waits in `DwmFlush` and posts one frame message per composition, with at most
 one queued. It exists only while a transition runs. `WM_TIMER` was too coarse
