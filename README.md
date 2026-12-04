@@ -155,9 +155,9 @@ Under **Glass background**, choose **Off** (default) or **Acrylic (live)** for a
 blurred, theme-tinted background. Windows' compositor draws the blur every frame,
 so video or windows moving behind the flyout show through live, including while
 it is pinned. **Acrylic see-through (%)** sets how much of the blur shows
-through the theme colour: 0 is solid, 50 is the most see-through, and the default is
-40. Higher values would let a bright or dark window behind the flyout make text
-hard to read. Track notifications use the same background. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
+through the theme colour: 0 is solid, 100 is only the blur, and the default is
+40. Above 50, a bright or dark window behind the flyout can make text hard to
+read, and the settings dialog shows a warning beside the field. Track notifications use the same background. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
 because Windows can only clip the blur to that shape. Changes apply as soon as you save. The flyout uses its flat surface instead when Windows
 **Transparency effects** are off or high-contrast mode is on.
 
@@ -195,7 +195,7 @@ autostart = false
 | `margin` | 0–256 logical pixels inside the monitor's taskbar-aware work area |
 | `theme` | `dark`, `light`, `system` |
 | `glass` | `off` (default), `acrylic` (live blur drawn by Windows; the older `frosted` value is read as `acrylic`) |
-| `acrylic_transparency` | 0–50 (default 40); how much of the acrylic blur shows through the theme colour. Values up to 100 from older configs are read as 50 so text stays readable over bright or dark windows |
+| `acrylic_transparency` | 0–100 (default 40); how much of the acrylic blur shows through the theme colour. Above 50, text may be hard to read over bright or dark windows |
 | `control_color_mode` | `default`, `artwork`, `custom` |
 | `custom_control_color` | Six hexadecimal RGB digits, with an optional leading `#` |
 | `preferred_app` | Exact GSMTC application ID, such as `Spotify.exe`; empty for no preference |

@@ -86,15 +86,17 @@ impl GlassMode {
 }
 
 pub const DEFAULT_ACRYLIC_TRANSPARENCY: u8 = 40;
-/// Most see-through the acrylic may be. The accent-policy blur has no
-/// luminosity layer, so beyond about half transparency a white or black
-/// window behind the flyout pulls the tint below 3:1 contrast with the text.
-pub const MAX_ACRYLIC_TRANSPARENCY: u8 = 50;
+/// Most see-through the acrylic can be while text is sure to stay readable.
+/// The accent-policy blur has no luminosity layer, so beyond about half
+/// transparency a white or black window behind the flyout can pull the tint
+/// below 3:1 contrast with the text. Higher values are allowed; the settings
+/// dialog warns about them.
+pub const READABLE_ACRYLIC_TRANSPARENCY: u8 = 50;
 
 /// Alpha of the theme tint laid over the acrylic blur for a transparency
-/// percentage: 0% is a solid tint, and values above the maximum are capped.
+/// percentage: 0% is a solid tint and 100% leaves only the blur.
 pub fn acrylic_tint_alpha(transparency: u8) -> u8 {
-    let opacity = 100 - u32::from(transparency.min(MAX_ACRYLIC_TRANSPARENCY));
+    let opacity = 100 - u32::from(transparency.min(100));
     ((opacity * 255 + 50) / 100) as u8
 }
 
@@ -376,8 +378,7 @@ fn parse(document: &DocumentMut) -> (Settings, Vec<String>) {
             "acrylic_transparency" => value
                 .as_integer()
                 .filter(|n| (0..=100).contains(n))
-                // Older configs allowed up to 100; keep them working at the cap.
-                .map(|n| settings.acrylic_transparency = (n as u8).min(MAX_ACRYLIC_TRANSPARENCY))
+                .map(|n| settings.acrylic_transparency = n as u8)
                 .is_some(),
             "control_color_mode" => value
                 .as_str()
@@ -544,8 +545,8 @@ mod tests {
         assert_eq!(acrylic_tint_alpha(0), 255);
         assert_eq!(acrylic_tint_alpha(40), 153);
         assert_eq!(acrylic_tint_alpha(50), 128);
-        assert_eq!(acrylic_tint_alpha(100), 128);
-        assert_eq!(acrylic_tint_alpha(200), 128);
+        assert_eq!(acrylic_tint_alpha(100), 0);
+        assert_eq!(acrylic_tint_alpha(200), 0);
     }
 
     #[test]
@@ -577,7 +578,7 @@ mod tests {
         assert_eq!(settings.acrylic_transparency, 25);
         let (settings, warnings) = parse(&"acrylic_transparency = 75".parse().unwrap());
         assert!(warnings.is_empty());
-        assert_eq!(settings.acrylic_transparency, MAX_ACRYLIC_TRANSPARENCY);
+        assert_eq!(settings.acrylic_transparency, 75);
         for invalid in ["-1", "101", "'high'", "0.5"] {
             let (settings, warnings) =
                 parse(&format!("acrylic_transparency = {invalid}").parse().unwrap());

@@ -1,8 +1,8 @@
 //! A modeless Windows settings dialog. Dialog units scale with the system font.
 use crate::{
     config::{
-        ControlColorMode, GlassMode, MAX_ACRYLIC_TRANSPARENCY, Monitor, Position, Settings, Theme,
-        format_hex_color, parse_hex_color,
+        ControlColorMode, GlassMode, Monitor, Position, READABLE_ACRYLIC_TRANSPARENCY, Settings,
+        Theme, format_hex_color, parse_hex_color,
     },
     hotkey::Shortcut,
 };
@@ -34,6 +34,12 @@ enum Input {
     Check(bool),
 }
 struct Field(&'static str, &'static str, Input);
+
+/// Label beside the acrylic transparency box, shown while the value is high
+/// enough that text over bright or dark windows may become hard to read.
+const READABILITY_WARNING: i32 = 99;
+/// Width of the acrylic transparency box, leaving room for the warning beside it.
+const TRANSPARENCY_WIDTH: u16 = 28;
 
 const COLOR_MODES: &[(&str, &str)] = &[
     ("Default (grey)", "default"),
@@ -114,11 +120,7 @@ fn fields(s: &Settings) -> Vec<Field> {
         Field(
             "acrylic_transparency",
             "Acrylic see-through (%)",
-            Number(
-                s.acrylic_transparency.into(),
-                0,
-                MAX_ACRYLIC_TRANSPARENCY.into(),
-            ),
+            Number(s.acrylic_transparency.into(), 0, 100),
         ),
         Field(
             "control_color_mode",
@@ -248,6 +250,23 @@ fn template(fields: &[Field]) -> Vec<u32> {
                         Input::Number(n, ..) => (n.to_string(), ES_NUMBER),
                         _ => unreachable!(),
                     };
+                    let width = if *key == "acrylic_transparency" {
+                        t.item(
+                            READABILITY_WARNING as u16,
+                            LABEL,
+                            "⚠ May be hard to read",
+                            [
+                                x + input_x + TRANSPARENCY_WIDTH + 5,
+                                *y + 2,
+                                width - TRANSPARENCY_WIDTH - 5,
+                                12,
+                            ],
+                            0,
+                        );
+                        TRANSPARENCY_WIDTH
+                    } else {
+                        width
+                    };
                     t.item(
                         id,
                         EDIT,
@@ -367,6 +386,35 @@ impl Dialog {
         }
     }
 
+    /// Show the readability warning while the typed transparency is above the
+    /// readable limit. An empty or invalid entry hides it; saving reports that.
+    fn update_readability_warning(&self) {
+        let hwnd = self.hwnd.get();
+        let id = self.field_id("acrylic_transparency");
+        let mut buf = [0u16; 8];
+        // SAFETY: Both controls belong to the live dialog on the current thread,
+        // and the API bounds the write to buf.
+        unsafe {
+            let n = GetDlgItemTextW(hwnd, id, &mut buf) as usize;
+            let high = String::from_utf16_lossy(&buf[..n])
+                .trim()
+                .parse::<u16>()
+                .is_ok_and(|value| value > u16::from(READABLE_ACRYLIC_TRANSPARENCY));
+            if let Ok(warning) = GetDlgItem(Some(hwnd), READABILITY_WARNING) {
+                let _ = ShowWindow(warning, if high { SW_SHOWNA } else { SW_HIDE });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn readability_warning_visible(&self) -> bool {
+        // SAFETY: Reads the style of our own dialog's control.
+        unsafe {
+            GetDlgItem(Some(self.hwnd.get()), READABILITY_WARNING)
+                .is_ok_and(|warning| GetWindowLongW(warning, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0)
+        }
+    }
+
     fn initialize(&self, hwnd: HWND) {
         self.hwnd.set(hwnd);
         for (i, Field(_, _, input)) in self.fields.iter().enumerate() {
@@ -386,6 +434,7 @@ impl Dialog {
             }
         }
         self.update_color_input();
+        self.update_readability_warning();
     }
 
     fn changes(&self) -> Result<Changes, String> {
@@ -477,6 +526,13 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, _: LPARAM
                 && w.0 as u16 == dialog.field_id("control_color_mode") as u16 =>
         {
             dialog.update_color_input();
+            1
+        }
+        WM_COMMAND
+            if (w.0 >> 16) == EN_CHANGE as usize
+                && w.0 as u16 == dialog.field_id("acrylic_transparency") as u16 =>
+        {
+            dialog.update_readability_warning();
             1
         }
         WM_COMMAND if w.0 as u16 == IDOK.0 as u16 => {
@@ -631,13 +687,19 @@ mod tests {
             windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(hwnd), &mut corners);
             assert!(corners[0].x >= 0 && corners[0].y >= 0);
             assert!(corners[1].x <= client.right && corners[1].y <= client.bottom);
+            // The default is readable; values above 50 are allowed but warned about.
+            assert!(!dialog.readability_warning_visible());
             SetDlgItemTextW(hwnd, id, windows::core::w!("51")).unwrap();
+            assert!(dialog.readability_warning_visible());
+            SetDlgItemTextW(hwnd, id, windows::core::w!("101")).unwrap();
             assert!(dialog.changes().is_err());
-            SetDlgItemTextW(hwnd, id, windows::core::w!("45")).unwrap();
+            SetDlgItemTextW(hwnd, id, windows::core::w!("50")).unwrap();
+            assert!(!dialog.readability_warning_visible());
+            SetDlgItemTextW(hwnd, id, windows::core::w!("85")).unwrap();
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
         }
         assert_eq!(saved.borrow().len(), 1);
         assert_eq!(saved.borrow()[0].0, "acrylic_transparency");
-        assert_eq!(saved.borrow()[0].1.as_integer(), Some(45));
+        assert_eq!(saved.borrow()[0].1.as_integer(), Some(85));
     }
 }
