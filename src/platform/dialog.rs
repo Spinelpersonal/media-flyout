@@ -3,6 +3,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub(super) const BUTTON: u16 = 0x80;
 pub(super) const EDIT: u16 = 0x81;
 pub(super) const LABEL: u16 = 0x82;
+pub(super) const LISTBOX: u16 = 0x83;
 pub(super) const COMBO: u16 = 0x85;
 
 // Standard DLGTEMPLATE and DLGITEMTEMPLATE records use UTF-16 strings, predefined

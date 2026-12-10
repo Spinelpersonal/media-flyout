@@ -1,9 +1,12 @@
 //! A modeless Windows settings dialog. Dialog units scale with the system font.
 //!
-//! Settings are grouped into titled sections across two columns. Inputs that
-//! do not apply to the current choices are disabled, errors are shown inline
-//! next to the buttons, and the dialog follows the flyout's light or dark theme.
-use super::dialog::{BUTTON, COMBO, EDIT, LABEL, Template};
+//! Settings are grouped into titled sections on pages chosen from a sidebar,
+//! so the dialog is only as tall as its longest page. Every page's controls
+//! exist from the start and are shown or hidden, so saving, resetting and
+//! validation cover all pages. Inputs that do not apply to the current choices
+//! are disabled, errors are shown inline next to the buttons, and the dialog
+//! follows the flyout's light or dark theme.
+use super::dialog::{BUTTON, COMBO, EDIT, LABEL, LISTBOX, Template};
 use crate::{
     config::{
         ControlColorMode, GlassMode, Monitor, Position, READABLE_ACRYLIC_TRANSPARENCY, Settings,
@@ -22,11 +25,12 @@ use windows::{
             Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             Gdi::{
                 COLOR_BTNFACE, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateFontIndirectW,
-                CreateSolidBrush, DT_CALCRECT, DT_HIDEPREFIX, DT_SINGLELINE, DT_VCENTER,
-                DeleteObject, DrawFocusRect, DrawTextW, FW_SEMIBOLD, FillRect, GetObjectW,
-                GetSysColor, GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, LOGFONTW,
-                RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow,
-                SYS_COLOR_INDEX, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+                CreateRoundRectRgn, CreateSolidBrush, DT_CALCRECT, DT_HIDEPREFIX, DT_NOPREFIX,
+                DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_SEMIBOLD,
+                FillRect, FillRgn, GetObjectW, GetSysColor, GetSysColorBrush, HBRUSH, HDC, HFONT,
+                InvalidateRect, LOGFONTW, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+                RedrawWindow, SYS_COLOR_INDEX, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+                TRANSPARENT,
             },
         },
         UI::{
@@ -36,8 +40,8 @@ use windows::{
             },
             Input::KeyboardAndMouse::{
                 EnableWindow, GetKeyState, IsWindowEnabled, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE,
-                VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN,
-                VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_TAB,
+                VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL,
+                VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_TAB,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -107,9 +111,13 @@ const fn hinted(key: &'static str, label: &'static str, kind: Kind, hint: &'stat
 
 struct Section {
     title: &'static str,
-    column: usize,
+    /// Index into [`PAGES`].
+    page: usize,
     fields: &'static [Field],
 }
+
+/// Sidebar entries, in order.
+const PAGES: &[&str] = &["General", "Media", "Appearance", "Notifications"];
 
 const POSITIONS: &[(&str, &str)] = &[
     ("Top centre", "top-center"),
@@ -122,11 +130,11 @@ const POSITIONS: &[(&str, &str)] = &[
 
 const READABILITY_WARNING: &str = "Text may be hard to read";
 
-/// Sections in tab order: the left column, then the right.
+/// Sections in tab order, grouped by page.
 const SECTIONS: &[Section] = &[
     Section {
         title: "Opening and closing",
-        column: 0,
+        page: 0,
         fields: &[
             hinted(
                 "shortcut",
@@ -159,7 +167,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "Placement",
-        column: 0,
+        page: 0,
         fields: &[
             field("position", "Position", Kind::Choice(POSITIONS)),
             field(
@@ -184,7 +192,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "Media apps",
-        column: 0,
+        page: 1,
         fields: &[
             hinted(
                 "preferred_app",
@@ -206,7 +214,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "Discord",
-        column: 0,
+        page: 1,
         fields: &[
             field(
                 "discord_presence",
@@ -227,7 +235,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "Appearance",
-        column: 1,
+        page: 2,
         fields: &[
             field(
                 "theme",
@@ -266,7 +274,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "Track-change notifications",
-        column: 1,
+        page: 3,
         fields: &[
             field(
                 "notifications_enabled",
@@ -385,17 +393,23 @@ const EXTRA: i32 = 300;
 const PICK: i32 = 400;
 const HINT: i32 = 500;
 const SPIN: i32 = 600;
-const HEADING: i32 = 90;
+/// Section headings, offset by section index.
+const HEADING: i32 = 700;
 const STATUS: i32 = 91;
 const RESET: i32 = 92;
 const APPLY: i32 = 93;
 const SEPARATOR: i32 = 94;
+const NAV: i32 = 95;
 
 // Layout in dialog units.
-const WIDTH: u16 = 500;
 const MARGIN: u16 = 12;
+const NAV_X: u16 = 8;
+const NAV_WIDTH: u16 = 84;
+/// Height of one sidebar entry.
+const NAV_ITEM: i32 = 18;
+const CONTENT_X: u16 = NAV_X + NAV_WIDTH + 12;
 const COLUMN_WIDTH: u16 = 230;
-const COLUMNS: [u16; 2] = [MARGIN, WIDTH - MARGIN - COLUMN_WIDTH];
+const WIDTH: u16 = CONTENT_X + COLUMN_WIDTH + MARGIN;
 const INPUT_X: u16 = 88;
 const INPUT_WIDTH: u16 = COLUMN_WIDTH - INPUT_X;
 const BUTTON_WIDTH: u16 = 54;
@@ -415,16 +429,26 @@ fn class(name: &str) -> impl Iterator<Item = u16> + '_ {
 
 fn template() -> Vec<u32> {
     let mut t = Template::new("Media Flyout settings", WIDTH);
-    let mut bottoms = [8u16; 2];
+    // Pages share one content area; the dialog fits the longest.
+    let mut bottoms = [8u16; PAGES.len()];
+    let height = page_height();
+    t.item(
+        NAV as u16,
+        LISTBOX,
+        "",
+        [NAV_X, 8, NAV_WIDTH, height - 8],
+        WS_TABSTOP.0
+            | (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
+    );
     let mut index = 0;
-    for section in SECTIONS {
-        let x = COLUMNS[section.column];
-        let y = &mut bottoms[section.column];
+    for (number, section) in SECTIONS.iter().enumerate() {
+        let x = CONTENT_X;
+        let y = &mut bottoms[section.page];
         if *y > 8 {
             *y += 10;
         }
         t.item(
-            HEADING as u16,
+            (HEADING + number as i32) as u16,
             LABEL,
             section.title,
             [x, *y, COLUMN_WIDTH, 10],
@@ -436,7 +460,8 @@ fn template() -> Vec<u32> {
             index += 1;
         }
     }
-    let mut y = bottoms[0].max(bottoms[1]) + 4;
+    debug_assert_eq!(bottoms.into_iter().max(), Some(height));
+    let mut y = height + 4;
     t.item(
         STATUS as u16,
         LABEL,
@@ -471,6 +496,28 @@ fn template() -> Vec<u32> {
         x += BUTTON_WIDTH + 6;
     }
     t.finish(y + 14 + 8)
+}
+
+/// Vertical space a field takes; must match the advances in [`layout_field`].
+const fn field_height(field: &Field) -> u16 {
+    match field.kind {
+        Kind::Check => 14,
+        _ if field.hint.is_empty() => 20,
+        _ => 26,
+    }
+}
+
+/// Bottom of the longest page, in dialog units.
+fn page_height() -> u16 {
+    let mut bottoms = [8u16; PAGES.len()];
+    for section in SECTIONS {
+        let y = &mut bottoms[section.page];
+        if *y > 8 {
+            *y += 10;
+        }
+        *y += 16 + section.fields.iter().map(field_height).sum::<u16>();
+    }
+    bottoms.into_iter().max().unwrap_or(8)
 }
 
 fn layout_field(t: &mut Template, index: usize, field: &Field, x: u16, y: &mut u16) {
@@ -662,6 +709,10 @@ struct Invalid {
 struct Dialog {
     hwnd: Cell<HWND>,
     fields: Vec<&'static Field>,
+    /// The page each field is on, by index.
+    field_pages: Vec<usize>,
+    /// The page on show.
+    page: Cell<usize>,
     /// The saved value of each field, by index.
     baseline: RefCell<Vec<Value>>,
     /// App IDs of the media sessions open when the dialog was created.
@@ -697,6 +748,10 @@ fn create_dialog(
         return Ok(dialog.hwnd.get());
     }
     let fields: Vec<_> = SECTIONS.iter().flat_map(|s| s.fields).collect();
+    let field_pages = SECTIONS
+        .iter()
+        .flat_map(|s| s.fields.iter().map(|_| s.page))
+        .collect();
     let baseline = fields.iter().map(|f| initial(settings, f.key)).collect();
     let mut apps: Vec<String> = apps.iter().filter(|a| !a.is_empty()).cloned().collect();
     apps.sort_by_key(|a| a.to_lowercase());
@@ -705,6 +760,8 @@ fn create_dialog(
     OPEN.set(Some(Rc::new(Dialog {
         hwnd: Cell::default(),
         fields,
+        field_pages,
+        page: Cell::new(0),
         baseline: RefCell::new(baseline),
         apps,
         save: Box::new(save),
@@ -734,11 +791,43 @@ fn create_dialog(
 }
 
 pub(super) fn handle_message(message: &MSG) -> bool {
-    let dialog = OPEN.with_borrow(Clone::clone);
-    dialog.is_some_and(|d| {
-        // SAFETY: the HWND and queued message belong to this thread.
-        unsafe { IsDialogMessageW(d.hwnd.get(), message).as_bool() }
-    })
+    let Some(dialog) = OPEN.with_borrow(Clone::clone) else {
+        return false;
+    };
+    let hwnd = dialog.hwnd.get();
+    // SAFETY: the HWND and queued message belong to this thread.
+    let ours = message.hwnd == hwnd || unsafe { IsChild(hwnd, message.hwnd).as_bool() };
+    if ours
+        && message.message == WM_KEYDOWN
+        && let Some(step) = page_step(message.wParam.0 as u16)
+    {
+        // The shortcut recorder keeps every combination for itself.
+        let recording = dialog
+            .control(MAIN + dialog.index("shortcut") as i32)
+            .is_some_and(|edit| edit == message.hwnd);
+        if !recording {
+            let count = PAGES.len() as isize;
+            let page = (dialog.page.get() as isize + step).rem_euclid(count);
+            dialog.show_page(page as usize);
+            return true;
+        }
+    }
+    // SAFETY: the HWND and queued message belong to this thread.
+    unsafe { IsDialogMessageW(hwnd, message).as_bool() }
+}
+
+/// Ctrl+Tab and Ctrl+Page Down move to the next page, as in tabbed dialogs;
+/// with Shift, or Ctrl+Page Up, to the previous one.
+fn page_step(key: u16) -> Option<isize> {
+    if !is_down(VK_CONTROL) || is_down(VK_MENU) {
+        return None;
+    }
+    match VIRTUAL_KEY(key) {
+        VK_TAB if is_down(VK_SHIFT) => Some(-1),
+        VK_TAB | VK_NEXT => Some(1),
+        VK_PRIOR => Some(-1),
+        _ => None,
+    }
 }
 
 fn send(hwnd: HWND, id: i32, msg: u32, w: usize, l: isize) -> isize {
@@ -950,7 +1039,9 @@ impl Dialog {
         let percent = self.index("acrylic_transparency");
         let value = send(hwnd, MAIN + percent as i32, TBM_GETPOS, 0, 0);
         set_text(hwnd, EXTRA + percent as i32, &format!("{value}%"));
-        let warn = value > READABLE_ACRYLIC_TRANSPARENCY.into() && self.is_enabled(percent);
+        let warn = value > READABLE_ACRYLIC_TRANSPARENCY.into()
+            && self.is_enabled(percent)
+            && self.field_pages[percent] == self.page.get();
         if let Some(warning) = self.control(HINT + percent as i32) {
             // SAFETY: Shows or hides our own static control.
             unsafe {
@@ -1042,9 +1133,110 @@ impl Dialog {
         for (index, value) in baseline.iter().enumerate() {
             self.write(index, value);
         }
+        for page in PAGES {
+            send(hwnd, NAV, LB_ADDSTRING, 0, wide(page).as_ptr() as isize);
+        }
         self.update_fonts();
         self.set_dark(theme_is_dark(&self.text_value(self.index("theme"))));
+        self.show_page(0);
+    }
+
+    /// Show one page's headings and fields and hide the rest. Hidden controls
+    /// drop out of Tab order, but keep their values for saving.
+    fn show_page(&self, page: usize) {
+        self.page.set(page);
+        let hwnd = self.hwnd.get();
+        if send(hwnd, NAV, LB_GETCURSEL, 0, 0) != page as isize {
+            send(hwnd, NAV, LB_SETCURSEL, page, 0);
+        }
+        let show = |id: i32, visible: bool| {
+            if let Some(control) = self.control(id) {
+                // SAFETY: Shows or hides our own control.
+                unsafe {
+                    let _ = ShowWindow(control, if visible { SW_SHOWNA } else { SW_HIDE });
+                }
+            }
+        };
+        for (number, section) in SECTIONS.iter().enumerate() {
+            show(HEADING + number as i32, section.page == page);
+        }
+        for (index, field_page) in self.field_pages.iter().enumerate() {
+            for part in [MAIN, CAPTION, EXTRA, PICK, HINT, SPIN] {
+                show(part + index as i32, *field_page == page);
+            }
+        }
+        // Applies the readability warning's own condition.
         self.refresh();
+    }
+
+    /// Paint a sidebar entry: a rounded highlight with an accent bar marks the
+    /// current page, as in Windows Settings.
+    fn draw_nav(&self, item: &cc::DRAWITEMSTRUCT) {
+        let Some(title) = PAGES.get(item.itemID as usize) else {
+            return;
+        };
+        let dark = self.dark.get();
+        let colours = palette(dark);
+        let (selection, accent) = if dark {
+            (colours.control, rgb(76, 194, 255))
+        } else {
+            (rgb(222, 222, 222), rgb(0, 95, 184))
+        };
+        let rc = item.rcItem;
+        let height = rc.bottom - rc.top;
+        let hdc = item.hDC;
+        // SAFETY: Painting happens on the device context supplied with this
+        // WM_DRAWITEM. Brushes and the region are deleted, and the original
+        // font restored, before returning.
+        unsafe {
+            FillRect(hdc, &rc, self.background());
+            if item.itemState.0 & cc::ODS_SELECTED.0 != 0 {
+                let inset = (height / 10).max(1);
+                let radius = height / 4;
+                let region = CreateRoundRectRgn(
+                    rc.left,
+                    rc.top + inset,
+                    rc.right + 1,
+                    rc.bottom - inset + 1,
+                    radius,
+                    radius,
+                );
+                let brush = CreateSolidBrush(selection);
+                let _ = FillRgn(hdc, region, brush);
+                delete(Some(brush));
+                delete(Some(region));
+                let bar_height = height * 2 / 5;
+                let bar = RECT {
+                    left: rc.left + inset,
+                    top: rc.top + (height - bar_height) / 2,
+                    right: rc.left + inset + (height / 7).max(2),
+                    bottom: rc.top + (height + bar_height) / 2,
+                };
+                let brush = CreateSolidBrush(accent);
+                FillRect(hdc, &bar, brush);
+                delete(Some(brush));
+            }
+            let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None).0;
+            let old = SelectObject(hdc, HFONT(font as _).into());
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, colours.text);
+            let mut label: Vec<u16> = title.encode_utf16().collect();
+            let mut text = RECT {
+                left: rc.left + height * 2 / 3,
+                ..rc
+            };
+            DrawTextW(
+                hdc,
+                &mut label,
+                &mut text,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+            );
+            let ui = SendMessageW(item.hwndItem, WM_QUERYUISTATE, None, None).0 as u32;
+            if item.itemState.0 & cc::ODS_FOCUS.0 != 0 && ui & UISF_HIDEFOCUS == 0 {
+                let _ = DrawFocusRect(hdc, &rc);
+            }
+            SelectObject(hdc, old);
+        }
     }
 
     fn text_value(&self, index: usize) -> String {
@@ -1086,7 +1278,7 @@ impl Dialog {
             font.lfWeight = FW_SEMIBOLD.0 as i32;
             let heading = CreateFontIndirectW(&font);
             for child in self.children() {
-                if GetDlgCtrlID(child) == HEADING {
+                if (HEADING..HEADING + SECTIONS.len() as i32).contains(&GetDlgCtrlID(child)) {
                     SendMessageW(
                         child,
                         WM_SETFONT,
@@ -1096,6 +1288,16 @@ impl Dialog {
                 }
             }
             delete(self.paint.borrow_mut().heading.replace(heading));
+            let mut item = RECT {
+                bottom: NAV_ITEM,
+                ..Default::default()
+            };
+            if MapDialogRect(hwnd, &mut item).is_ok() {
+                send(hwnd, NAV, LB_SETITEMHEIGHT, 0, item.bottom as isize);
+            }
+            if let Some(nav) = self.control(NAV) {
+                let _ = InvalidateRect(Some(nav), None, true);
+            }
         }
     }
 
@@ -1166,6 +1368,10 @@ impl Dialog {
         let id = unsafe { GetDlgCtrlID(control) };
         let part = self.part(id);
         let (text, background, brush) = match msg {
+            // The sidebar sits on the dialog surface in both themes.
+            WM_CTLCOLORLISTBOX if id == NAV => {
+                (colours.text, colours.background, self.background())
+            }
             WM_CTLCOLORDLG | WM_CTLCOLORBTN if dark => {
                 (colours.text, colours.background, self.background())
             }
@@ -1356,6 +1562,9 @@ impl Dialog {
         let pending = match self.pending() {
             Ok(pending) => pending,
             Err(Invalid { index, message }) => {
+                if let Some(index) = index {
+                    self.show_page(self.field_pages[index]);
+                }
                 self.set_status(&message, true);
                 if let Some(control) = index.and_then(|i| self.control(MAIN + i as i32)) {
                     // SAFETY: Moves focus within our own dialog.
@@ -1576,8 +1785,23 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 None => 0,
             }
         }
+        WM_DRAWITEM if id == NAV => {
+            // SAFETY: WM_DRAWITEM's lParam points to a DRAWITEMSTRUCT for the
+            // duration of the message.
+            dialog.draw_nav(unsafe { &*(l.0 as *const cc::DRAWITEMSTRUCT) });
+            1
+        }
         WM_HSCROLL => {
             dialog.refresh();
+            1
+        }
+        WM_COMMAND if id == NAV => {
+            if code == LBN_SELCHANGE {
+                let page = send(hwnd, NAV, LB_GETCURSEL, 0, 0);
+                if let Ok(page) = usize::try_from(page) {
+                    dialog.show_page(page);
+                }
+            }
             1
         }
         WM_COMMAND if id == IDOK.0 => {
@@ -1663,6 +1887,123 @@ mod tests {
 
     fn enabled(dialog: &Dialog, key: &str) -> bool {
         dialog.is_enabled(dialog.index(key))
+    }
+
+    /// Choose a sidebar entry as a click does.
+    fn select_page(hwnd: HWND, page: usize) {
+        send(hwnd, NAV, LB_SETCURSEL, page, 0);
+        notify(hwnd, NAV, LBN_SELCHANGE);
+    }
+
+    fn visible(dialog: &Dialog, id: i32) -> bool {
+        // SAFETY: Reads the style of our own dialog's control. The dialog
+        // itself is hidden in tests, so IsWindowVisible would always fail.
+        dialog.control(id).is_some_and(|control| unsafe {
+            GetWindowLongW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0
+        })
+    }
+
+    #[test]
+    fn each_page_shows_only_its_own_fields_inside_a_compact_dialog() {
+        let (hwnd, dialog) = open(|_| Ok(()));
+        // SAFETY: The hidden dialog and its controls belong to this test
+        // thread, and every RECT and POINT is an initialized local.
+        let (client, limit) = unsafe {
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client).unwrap();
+            // Previously the two-column form was over 400 units tall.
+            let mut limit = RECT {
+                right: 360,
+                bottom: 270,
+                ..Default::default()
+            };
+            MapDialogRect(hwnd, &mut limit).unwrap();
+            (client, limit)
+        };
+        assert!(client.bottom <= limit.bottom && client.right <= limit.right);
+        assert_eq!(send(hwnd, NAV, LB_GETCOUNT, 0, 0), PAGES.len() as isize);
+        for (page, title) in PAGES.iter().enumerate() {
+            select_page(hwnd, page);
+            assert_eq!(dialog.page.get(), page);
+            let mut shown = 0;
+            for (index, field_page) in dialog.field_pages.iter().enumerate() {
+                let id = MAIN + index as i32;
+                assert_eq!(
+                    visible(&dialog, id),
+                    *field_page == page,
+                    "{}",
+                    dialog.fields[index].key
+                );
+                if *field_page != page {
+                    continue;
+                }
+                shown += 1;
+                // SAFETY: As above.
+                unsafe {
+                    let mut field = RECT::default();
+                    GetWindowRect(dialog.control(id).unwrap(), &mut field).unwrap();
+                    let mut corners = [
+                        windows::Win32::Foundation::POINT {
+                            x: field.left,
+                            y: field.top,
+                        },
+                        windows::Win32::Foundation::POINT {
+                            x: field.right,
+                            y: field.bottom,
+                        },
+                    ];
+                    windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(hwnd), &mut corners);
+                    assert!(corners[0].x >= 0 && corners[0].y >= 0);
+                    assert!(corners[1].x <= client.right && corners[1].y <= client.bottom);
+                }
+            }
+            assert!(shown > 0, "{title} is empty");
+            for (number, section) in SECTIONS.iter().enumerate() {
+                assert_eq!(
+                    visible(&dialog, HEADING + number as i32),
+                    section.page == page
+                );
+            }
+            for id in [IDOK.0, IDCANCEL.0, APPLY, RESET, NAV] {
+                assert!(visible(&dialog, id));
+            }
+        }
+        notify(hwnd, IDCANCEL.0, BN_CLICKED);
+    }
+
+    #[test]
+    fn saving_with_an_invalid_value_on_another_page_opens_that_page() {
+        let settings = Settings {
+            notifications_enabled: true,
+            ..Default::default()
+        };
+        let hwnd = create_dialog(&settings, &[], |_| panic!("invalid value saved")).unwrap();
+        let dialog = OPEN.with_borrow(Clone::clone).unwrap();
+        let seconds = dialog.index("notification_seconds");
+        set_text(hwnd, MAIN + seconds as i32, "0");
+        assert_eq!(dialog.page.get(), 0);
+        notify(hwnd, IDOK.0, BN_CLICKED);
+        assert!(OPEN.with_borrow(Option::is_some));
+        assert!(dialog.status_is_error.get());
+        assert_eq!(dialog.page.get(), dialog.field_pages[seconds]);
+        assert_eq!(
+            send(hwnd, NAV, LB_GETCURSEL, 0, 0),
+            dialog.page.get() as isize
+        );
+        // Changes on pages that are not on show are still saved.
+        set_text(hwnd, MAIN + seconds as i32, "5");
+        select_page(hwnd, 0);
+        let changes = dialog.changes().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].0, "notification_seconds");
+        notify(hwnd, IDCANCEL.0, BN_CLICKED);
+    }
+
+    #[test]
+    fn page_keys_need_control_alone() {
+        // No modifiers are held while tests run.
+        assert_eq!(page_step(VK_TAB.0), None);
+        assert_eq!(page_step(VK_NEXT.0), None);
     }
 
     #[test]
@@ -1870,7 +2211,19 @@ mod tests {
         // The default is readable; values above 50 are allowed but warned about.
         assert!(!dialog.readability_warning_visible());
         slide(51);
+        // The warning belongs to the Appearance page.
+        assert!(!dialog.readability_warning_visible());
+        select_page(
+            hwnd,
+            dialog.field_pages[dialog.index("acrylic_transparency")],
+        );
         assert!(dialog.readability_warning_visible());
+        select_page(hwnd, 0);
+        assert!(!dialog.readability_warning_visible());
+        select_page(
+            hwnd,
+            dialog.field_pages[dialog.index("acrylic_transparency")],
+        );
         let readout = dialog.control(EXTRA + dialog.index("acrylic_transparency") as i32);
         assert_eq!(readout.map(window_text).as_deref(), Some("51%"));
         slide(50);
