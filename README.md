@@ -157,7 +157,7 @@ so video or windows moving behind the flyout show through live, including while
 it is pinned. **Acrylic see-through (%)** sets how much of the blur shows
 through the theme colour: 0 is solid, 100 is only the blur, and the default is
 40. Above 50, a bright or dark window behind the flyout can make text hard to
-read, and the settings dialog shows a warning beside the field. Track notifications use the same background. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
+read, and the settings dialog shows a warning below the slider. Track notifications use the same background. With acrylic, the flyout uses Windows 11's standard 8px rounded corners,
 because Windows can only clip the blur to that shape. Changes apply as soon as you save. The flyout uses its flat surface instead when Windows
 **Transparency effects** are off or high-contrast mode is on.
 

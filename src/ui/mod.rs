@@ -439,7 +439,10 @@ impl Controller {
             MenuAction::OpenConfig => {
                 let weak = Rc::downgrade(self);
                 let settings = self.config.borrow().settings.clone();
-                if let Err(error) = platform::open_settings(&settings, move |changes| {
+                let apps: Vec<String> = (self.latest.borrow().sessions.iter())
+                    .map(|session| session.app_id.clone())
+                    .collect();
+                if let Err(error) = platform::open_settings(&settings, &apps, move |changes| {
                     let controller = weak.upgrade().ok_or("Flyout closed")?;
                     controller
                         .config
