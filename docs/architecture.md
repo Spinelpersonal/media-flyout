@@ -56,7 +56,30 @@ notification. Unchanged artwork is not converted to a new Slint image on playbac
 or timeline updates. Controls are checked again immediately before dispatch, since
 a player can change its supported capabilities after the UI update.
 
-## Application volume
+## Discord presence
+
+With `discord_presence` on, each media snapshot is reduced to the selected
+session's title, artist, album, player, and start/end times. The media worker
+only compares and stores these fields. A `discord` worker, started the first
+time the feature is enabled, waits on a condition variable. One second after a
+change, and at least four seconds after its previous update (Discord allows five
+per 20 seconds), it sends `SET_ACTIVITY` (type Listening) over Discord's local
+named pipe `\\.\pipe\discord-ipc-N`. No connection is made while nothing
+plays; while something plays and Discord is closed, it looks again every 20
+seconds. Pausing clears the activity. Disabling the feature, or exiting,
+closes the pipe, which makes Discord clear it. Replies are read with
+`PeekNamedPipe` and a five-second deadline, so a stalled client cannot block exit.
+Extrapolated progress drifts between snapshots, so only jumps over two seconds
+count as seeks.
+
+Spotify sessions are skipped by default, since Spotify publishes its own status.
+The player icon comes from the application's uploaded art assets. With
+`discord_covers`, the worker asks Apple's public iTunes Search API for the album
+(or, failing that, the song). It accepts only results whose artist and album or
+title match, and caches up to 64 answers. Without a cover, the player icon is
+the large image.
+
+
 
 While the flyout has a visible selection, a Core Audio worker enumerates sessions
 across active render endpoints once per second. It checks the single-process

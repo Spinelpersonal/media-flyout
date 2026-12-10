@@ -146,6 +146,12 @@ pub struct Settings {
     pub dismiss_on_outside_click: bool,
     /// Open the flyout when the pointer rests at the top centre of a screen.
     pub open_on_hover: bool,
+    /// Publish the playing track as a Discord Rich Presence.
+    pub discord_presence: bool,
+    /// Leave Spotify to its own Discord integration.
+    pub discord_skip_spotify: bool,
+    /// Look up public album cover URLs for the presence.
+    pub discord_covers: bool,
 }
 
 impl Default for Settings {
@@ -174,6 +180,9 @@ impl Default for Settings {
             dismiss_after_seconds: 10,
             dismiss_on_outside_click: true,
             open_on_hover: false,
+            discord_presence: false,
+            discord_skip_spotify: true,
+            discord_covers: true,
         }
     }
 }
@@ -438,6 +447,18 @@ fn parse(document: &DocumentMut) -> (Settings, Vec<String>) {
                 .as_bool()
                 .map(|b| settings.open_on_hover = b)
                 .is_some(),
+            "discord_presence" => value
+                .as_bool()
+                .map(|b| settings.discord_presence = b)
+                .is_some(),
+            "discord_skip_spotify" => value
+                .as_bool()
+                .map(|b| settings.discord_skip_spotify = b)
+                .is_some(),
+            "discord_covers" => value
+                .as_bool()
+                .map(|b| settings.discord_covers = b)
+                .is_some(),
             _ => {
                 warnings.push(format!("Unknown setting: {key}"));
                 continue;
@@ -469,6 +490,17 @@ mod tests {
         assert!(!settings.open_on_hover);
         let (enabled, warnings) = parse(&"open_on_hover = true".parse().unwrap());
         assert!(warnings.is_empty() && enabled.open_on_hover);
+        assert!(!settings.discord_presence);
+        assert!(settings.discord_skip_spotify && settings.discord_covers);
+        let (enabled, warnings) = parse(
+            &"discord_presence = true
+discord_skip_spotify = false
+discord_covers = false"
+                .parse()
+                .unwrap(),
+        );
+        assert!(warnings.is_empty() && enabled.discord_presence);
+        assert!(!enabled.discord_skip_spotify && !enabled.discord_covers);
     }
 
     #[test]

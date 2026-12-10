@@ -28,6 +28,7 @@ No account connection or Spotify Web API is required.
 - Optional live acrylic background drawn by Windows behind the flyout and track notifications.
 - Configurable shortcuts, screen position, monitor, margin, and dismissal behavior.
 - Optional hover opening: rest the pointer at the top centre of any screen to show the flyout.
+- Optional Discord status ("Listening to Media") showing the track, artist, player, progress, and album cover. Spotify is skipped by default because it has its own.
 - Native tray menu, single-instance operation, and opt-in Windows startup.
 
 The measured release used **22.94 MiB working set before first show** and

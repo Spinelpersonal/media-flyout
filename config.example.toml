@@ -44,5 +44,14 @@ dismiss_on_outside_click = true
 # Open the flyout when the pointer rests briefly at the top centre of a screen.
 open_on_hover = false
 
+# Show the track you are playing on your Discord profile ("Listening to Media").
+# Needs the Discord desktop app on this PC; nothing happens while it is closed.
+discord_presence = false
+# Spotify has its own Discord status; skip it to avoid showing the track twice.
+discord_skip_spotify = true
+# Find the album cover on Apple's public iTunes Search API. This sends the
+# artist and album (or title) to Apple. When off, the player's icon is shown.
+discord_covers = true
+
 # Opt in here, or use "Start with Windows" in the tray menu.
 autostart = false

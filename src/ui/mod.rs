@@ -10,6 +10,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::{
     config::{self, ConfigStore, Theme},
+    discord::{self, Presence},
     history::History,
     hotkey::RegisteredHotkey,
     media::notifications::{Notifications, TrackStart},
@@ -46,6 +47,7 @@ struct Controller {
     notification_timer: slint::Timer,
     fullscreen_timer: slint::Timer,
     history: Arc<History>,
+    discord: Arc<Presence>,
     flyout: Flyout,
     native: Rc<NativeWindow>,
     service: RefCell<Option<media::MediaService>>,
@@ -371,6 +373,15 @@ impl Controller {
                 .borrow_mut()
                 .push(format!("Listening history: {error}"));
         }
+        if let Err(error) = self.discord.set_options(discord::Options {
+            enabled: settings.discord_presence,
+            skip_spotify: settings.discord_skip_spotify,
+            covers: settings.discord_covers,
+        }) {
+            self.warnings
+                .borrow_mut()
+                .push(format!("Discord status unavailable: {error}"));
+        }
         if let Ok(shortcut) = settings.shortcut.parse() {
             let needs_registration = self
                 .hotkey
@@ -688,6 +699,7 @@ fn run_with_launch(
         notification_timer: slint::Timer::default(),
         fullscreen_timer: slint::Timer::default(),
         history: Arc::new(History::local()),
+        discord: Arc::new(Presence::new()),
         flyout,
         native,
         service: RefCell::new(None),
@@ -853,11 +865,15 @@ fn run_with_launch(
     let weak = controller.flyout.as_weak();
     let preferred = controller.config.borrow().settings.preferred_app.clone();
     let preview = matches!(launch, Launch::Preview(_));
+    let presence = (!preview).then(|| controller.discord.clone());
     let service = media::MediaService::with_features(
         preferred,
         (!preview).then(|| controller.history.clone()),
         (!preview).then(|| controller.notifications.clone()),
         move |snapshot, notice| {
+            if let Some(presence) = &presence {
+                presence.observe(&snapshot);
+            }
             let should_schedule = mailbox
                 .lock()
                 .map(|mut slot| {
@@ -915,6 +931,7 @@ fn run_with_launch(
     controller.native.finish_transition();
     controller.history.set_enabled(false)?;
     controller.service.borrow_mut().take();
+    controller.discord.shutdown();
     event_loop_result?;
     std::mem::replace(&mut *preview_result.borrow_mut(), Ok(()))?;
     Ok(())

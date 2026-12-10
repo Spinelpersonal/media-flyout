@@ -205,6 +205,27 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        title: "Discord",
+        column: 0,
+        fields: &[
+            field(
+                "discord_presence",
+                "Show what I'm playing on my Discord profile",
+                Kind::Check,
+            ),
+            field(
+                "discord_skip_spotify",
+                "Skip Spotify (it has its own Discord status)",
+                Kind::Check,
+            ),
+            field(
+                "discord_covers",
+                "Look up album covers on Apple's iTunes Search",
+                Kind::Check,
+            ),
+        ],
+    },
+    Section {
         title: "Appearance",
         column: 1,
         fields: &[
@@ -282,6 +303,8 @@ const DEPENDENCIES: &[(&str, &str, &str)] = &[
         "notifications_enabled",
         "true",
     ),
+    ("discord_skip_spotify", "discord_presence", "true"),
+    ("discord_covers", "discord_presence", "true"),
 ];
 
 fn initial(s: &Settings, key: &str) -> Value {
@@ -338,6 +361,9 @@ fn initial(s: &Settings, key: &str) -> Value {
         "notification_seconds" => Value::Number(s.notification_seconds),
         "notification_position" => position(s.notification_position),
         "notification_hide_fullscreen" => Value::Flag(s.notification_hide_fullscreen),
+        "discord_presence" => Value::Flag(s.discord_presence),
+        "discord_skip_spotify" => Value::Flag(s.discord_skip_spotify),
+        "discord_covers" => Value::Flag(s.discord_covers),
         _ => unreachable!("unknown settings field {key}"),
     }
 }

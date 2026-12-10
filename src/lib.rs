@@ -1,4 +1,5 @@
 pub mod config;
+mod discord;
 mod history;
 pub mod hotkey;
 mod lyrics;

@@ -110,6 +110,12 @@ posting frames once the bars settle. Dismissal releases the worker and WASAPI
 stream. The measurements above predate this feature. To measure its cost, repeat
 the visible playback, silence, and hidden samples with `show_visualizer = true`.
 
+The optional Discord presence adds one parked thread after it is first enabled.
+It wakes only when the selected track, playback state, or position (by more than
+two seconds) changes. Each update is one local pipe write under 1 KiB plus, with
+covers on, up to two iTunes requests per uncached track. It was not included in
+the measurements above.
+
 Release builds use optimization level 3, thin LTO, one code-generation unit,
 symbol stripping, a static C runtime, and abort-on-panic. Correctness and recoverable error handling
 take priority over executable size.
