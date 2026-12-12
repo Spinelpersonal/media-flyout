@@ -30,8 +30,10 @@ const RETRY: Duration = Duration::from_secs(20);
 const SEEK_TOLERANCE_MS: i64 = 2_000;
 
 /// Player icons uploaded to the application's Rich Presence art assets.
+/// Everything mapped to "spotify" counts as Spotify for `skip_spotify`.
 const ICONS: &[(&str, &str)] = &[
     ("spotify", "spotify"),
+    ("spotifast", "spotify"),
     ("foobar2000", "foobar2000"),
     ("zen", "zen"),
     ("zenbrowser", "zen"),
@@ -463,6 +465,7 @@ mod tests {
                 "Spotify",
                 Some("spotify"),
             ),
+            ("spotifast.exe", "Spotifast", Some("spotify")),
             ("foobar2000.exe", "foobar2000", Some("foobar2000")),
             ("F0DC299D809B9700", "Zen Browser", Some("zen")),
             ("zen.exe", "Zen Browser", Some("zen")),
@@ -540,6 +543,11 @@ mod tests {
             changed: Instant::now(),
             shutdown: false,
         };
+        assert!(state.target().is_none());
+        state.playing = Playing::from_snapshot(
+            &snapshot("spotifast.exe", "Spotifast", PlaybackState::Playing),
+            0,
+        );
         assert!(state.target().is_none());
         state.options.skip_spotify = false;
         assert!(state.target().is_some());

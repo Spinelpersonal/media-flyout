@@ -223,7 +223,7 @@ const SECTIONS: &[Section] = &[
             ),
             field(
                 "discord_skip_spotify",
-                "Skip Spotify (it has its own Discord status)",
+                "Skip Spotify and Spotifast (own Discord status)",
                 Kind::Check,
             ),
             field(

@@ -148,7 +148,8 @@ pub struct Settings {
     pub open_on_hover: bool,
     /// Publish the playing track as a Discord Rich Presence.
     pub discord_presence: bool,
-    /// Leave Spotify to its own Discord integration.
+    /// Leave Spotify and Spotify clients such as Spotifast to Discord's own
+    /// Spotify integration.
     pub discord_skip_spotify: bool,
     /// Look up public album cover URLs for the presence.
     pub discord_covers: bool,
