@@ -798,6 +798,16 @@ impl NativeWindow {
         self.animation_enabled.get()
     }
 
+    /// Force transitions on or off regardless of Windows' animation setting,
+    /// which is often off on build servers.
+    #[cfg(test)]
+    pub(crate) fn force_animations(&self, enabled: bool) {
+        self.animation_enabled.set(enabled);
+        if !enabled {
+            self.finish_transition();
+        }
+    }
+
     pub fn glass_active(&self) -> bool {
         self.glass_active.get()
     }

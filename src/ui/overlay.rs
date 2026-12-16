@@ -355,6 +355,10 @@ pub(super) mod tests {
             ..Settings::default()
         };
         overlay.configure(false, &settings, None);
+        // Windows' animation setting decides whether fades run, and build
+        // servers often turn it off. Check the fading path explicitly here,
+        // and the instant one at the end.
+        overlay.native.force_animations(true);
         let song = Arc::new(Lyrics::from_lrc(
             "[00:01.00]The first line\n[00:04.00]The second line, which is a fair bit longer than the first one and wraps",
         ));
@@ -405,6 +409,17 @@ pub(super) mod tests {
         overlay.native.finish_transition();
         assert!(!visible(&overlay.native));
         assert!(!main.window().is_visible());
+
+        // Without animations it appears and disappears at once.
+        overlay.native.force_animations(false);
+        overlay.component.show()?;
+        assert!(visible(&overlay.native));
+        assert_eq!(alpha(&overlay.native), 255, "no fade without animations");
+        overlay.hide();
+        assert!(
+            !visible(&overlay.native),
+            "hidden at once without animations"
+        );
 
         // Turning the overlay off and on again makes a fresh window.
         drop(overlay);
