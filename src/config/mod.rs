@@ -85,6 +85,34 @@ impl GlassMode {
     }
 }
 
+/// Text size of the on-screen lyrics overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlaySize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl OverlaySize {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "small" => Some(Self::Small),
+            "medium" => Some(Self::Medium),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+}
+
 pub const DEFAULT_ACRYLIC_TRANSPARENCY: u8 = 40;
 /// Most see-through the acrylic can be while text is sure to stay readable.
 /// The accent-policy blur has no luminosity layer, so beyond about half
@@ -153,6 +181,13 @@ pub struct Settings {
     pub discord_skip_spotify: bool,
     /// Look up public album cover URLs for the presence.
     pub discord_covers: bool,
+    /// Show the current line of synced lyrics on screen while a track plays.
+    pub lyrics_overlay: bool,
+    pub lyrics_overlay_position: Position,
+    pub lyrics_overlay_size: OverlaySize,
+    /// Show the upcoming line, smaller, under the current one.
+    pub lyrics_overlay_next_line: bool,
+    pub lyrics_overlay_hide_fullscreen: bool,
 }
 
 impl Default for Settings {
@@ -184,6 +219,11 @@ impl Default for Settings {
             discord_presence: false,
             discord_skip_spotify: true,
             discord_covers: true,
+            lyrics_overlay: false,
+            lyrics_overlay_position: Position::BottomCenter,
+            lyrics_overlay_size: OverlaySize::Medium,
+            lyrics_overlay_next_line: true,
+            lyrics_overlay_hide_fullscreen: true,
         }
     }
 }
@@ -460,6 +500,28 @@ fn parse(document: &DocumentMut) -> (Settings, Vec<String>) {
                 .as_bool()
                 .map(|b| settings.discord_covers = b)
                 .is_some(),
+            "lyrics_overlay" => value
+                .as_bool()
+                .map(|b| settings.lyrics_overlay = b)
+                .is_some(),
+            "lyrics_overlay_position" => value
+                .as_str()
+                .and_then(Position::parse)
+                .map(|p| settings.lyrics_overlay_position = p)
+                .is_some(),
+            "lyrics_overlay_size" => value
+                .as_str()
+                .and_then(OverlaySize::parse)
+                .map(|size| settings.lyrics_overlay_size = size)
+                .is_some(),
+            "lyrics_overlay_next_line" => value
+                .as_bool()
+                .map(|b| settings.lyrics_overlay_next_line = b)
+                .is_some(),
+            "lyrics_overlay_hide_fullscreen" => value
+                .as_bool()
+                .map(|b| settings.lyrics_overlay_hide_fullscreen = b)
+                .is_some(),
             _ => {
                 warnings.push(format!("Unknown setting: {key}"));
                 continue;
@@ -502,6 +564,44 @@ discord_covers = false"
         );
         assert!(warnings.is_empty() && enabled.discord_presence);
         assert!(!enabled.discord_skip_spotify && !enabled.discord_covers);
+    }
+
+    #[test]
+    fn lyrics_overlay_is_opt_in_and_parses_per_field() {
+        let defaults = Settings::default();
+        assert!(!defaults.lyrics_overlay);
+        assert_eq!(defaults.lyrics_overlay_position, Position::BottomCenter);
+        assert_eq!(defaults.lyrics_overlay_size, OverlaySize::Medium);
+        assert!(defaults.lyrics_overlay_next_line && defaults.lyrics_overlay_hide_fullscreen);
+        let (settings, warnings) = parse(
+            &r#"
+            lyrics_overlay = true
+            lyrics_overlay_position = "top-center"
+            lyrics_overlay_size = "large"
+            lyrics_overlay_next_line = false
+            lyrics_overlay_hide_fullscreen = false
+        "#
+            .parse()
+            .unwrap(),
+        );
+        assert!(warnings.is_empty());
+        assert!(settings.lyrics_overlay);
+        assert_eq!(settings.lyrics_overlay_position, Position::TopCenter);
+        assert_eq!(settings.lyrics_overlay_size, OverlaySize::Large);
+        assert!(!settings.lyrics_overlay_next_line);
+        assert!(!settings.lyrics_overlay_hide_fullscreen);
+        for size in [OverlaySize::Small, OverlaySize::Medium, OverlaySize::Large] {
+            assert_eq!(OverlaySize::parse(size.name()), Some(size));
+        }
+        let (settings, warnings) = parse(
+            &"lyrics_overlay_size = 'huge'\nlyrics_overlay_position = 'middle'\nlyrics_overlay = true"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(settings.lyrics_overlay_size, OverlaySize::Medium);
+        assert_eq!(settings.lyrics_overlay_position, Position::BottomCenter);
+        assert!(settings.lyrics_overlay);
     }
 
     #[test]

@@ -48,6 +48,13 @@ struct Lyricsfile {
     plain: Option<String>,
 }
 
+/// How long the on-screen overlay keeps a line after it ends, so short
+/// pauses between lines don't make it fade out and straight back in.
+const OVERLAY_HOLD_MS: u64 = 1_500;
+/// Line-synced (LRC) lines have no end time. The overlay treats one as sung
+/// for at most this long, so it still fades out during a long instrumental.
+const UNTIMED_LINE_MS: u64 = 10_000;
+
 #[derive(Debug)]
 pub(crate) struct Lyrics {
     pub lines: Vec<Line>,
@@ -133,6 +140,78 @@ impl Lyrics {
                 .then_some(index)
         });
         (active, word, (next < self.lines.len()).then_some(next))
+    }
+
+    /// Line-synced lyrics from LRC text, for tests elsewhere in the crate.
+    #[cfg(test)]
+    pub(crate) fn from_lrc(lrc: &str) -> Self {
+        Self::decode(Record {
+            synced_lyrics: Some(lrc.into()),
+            ..Record::default()
+        })
+        .expect("valid LRC")
+    }
+
+    /// Until when the overlay shows line `index`: its end, or a bounded
+    /// estimate for line-synced lyrics, plus a short hold.
+    fn shown_until(&self, index: usize) -> u64 {
+        let line = &self.lines[index];
+        line.end_ms
+            .unwrap_or_else(|| line.start_ms.saturating_add(UNTIMED_LINE_MS))
+            .saturating_add(OVERLAY_HOLD_MS)
+    }
+
+    /// The line for the on-screen overlay at `ms`: the latest line to start,
+    /// while it is sung and briefly after. Blank lines mark instrumental
+    /// breaks, as does the time before the first line.
+    pub fn overlay_line(&self, ms: u64) -> Option<usize> {
+        let index = self
+            .lines
+            .partition_point(|l| l.start_ms <= ms)
+            .checked_sub(1)?;
+        (!self.lines[index].text.trim().is_empty() && ms < self.shown_until(index)).then_some(index)
+    }
+
+    /// Karaoke progress through line `index` at `ms`: how many of its words
+    /// have started, and whether the last of those is still being sung.
+    /// Lines without word timings report no words.
+    pub fn sung_words(&self, index: usize, ms: u64) -> (usize, bool) {
+        let line = &self.lines[index];
+        let started = line.words.partition_point(|w| w.start_ms <= ms);
+        let singing = started.checked_sub(1).is_some_and(|last| {
+            line.words[last].end_ms.is_none_or(|end| ms < end)
+                && line.end_ms.is_none_or(|end| ms < end)
+        });
+        (started, singing)
+    }
+
+    /// The next time after `ms` at which the current line, word, or overlay
+    /// line can change, so a display can sleep until then instead of polling.
+    pub fn next_change(&self, ms: u64) -> Option<u64> {
+        // Only the latest line to start can be on show in the overlay, and
+        // only if it isn't blank; a later line starts before its hold ends.
+        let current = self
+            .lines
+            .partition_point(|l| l.start_ms <= ms)
+            .checked_sub(1);
+        let mut next = current
+            .filter(|&i| !self.lines[i].text.trim().is_empty())
+            .map(|i| self.shown_until(i))
+            .filter(|&t| t > ms);
+        for line in &self.lines {
+            // Lines are sorted by start, and nothing in a line precedes its start.
+            if next.is_some_and(|n| line.start_ms >= n) {
+                break;
+            }
+            let words = line.words.iter();
+            let times = std::iter::once(line.start_ms)
+                .chain(line.end_ms)
+                .chain(words.flat_map(|w| std::iter::once(w.start_ms).chain(w.end_ms)));
+            for time in times.filter(|&t| t > ms) {
+                next = Some(next.map_or(time, |n| n.min(time)));
+            }
+        }
+        next
     }
 }
 
@@ -291,5 +370,50 @@ mod tests {
         assert_eq!(lyrics.cursor(1000), (None, None, None));
         assert_eq!(lyrics.cursor(500), (Some(0), None, None));
         assert_eq!(lyrics.cursor(200), (Some(0), Some(0), None));
+    }
+
+    #[test]
+    fn overlay_follows_words_and_fades_during_breaks() {
+        let lyrics = Lyrics::decode(record(WORDS, "")).unwrap();
+        assert_eq!(
+            lyrics.overlay_line(199),
+            None,
+            "nothing before the first line"
+        );
+        assert_eq!(lyrics.overlay_line(200), Some(0));
+        assert_eq!(lyrics.sung_words(0, 200), (1, true));
+        // Between words the first stays sung and nothing is highlighted.
+        assert_eq!(lyrics.sung_words(0, 550), (1, false));
+        // The last word has no end of its own; the line's end closes it.
+        assert_eq!(lyrics.sung_words(0, 900), (2, true));
+        assert_eq!(lyrics.sung_words(0, 1000), (2, false));
+        // Held briefly after the line ends, then gone.
+        assert_eq!(lyrics.overlay_line(1000 + OVERLAY_HOLD_MS - 1), Some(0));
+        assert_eq!(lyrics.overlay_line(1000 + OVERLAY_HOLD_MS), None);
+        assert_eq!(lyrics.next_change(0), Some(200));
+        assert_eq!(lyrics.next_change(200), Some(500));
+        assert_eq!(lyrics.next_change(500), Some(600));
+        assert_eq!(lyrics.next_change(600), Some(1000));
+        assert_eq!(lyrics.next_change(1000), Some(1000 + OVERLAY_HOLD_MS));
+        assert_eq!(lyrics.next_change(1000 + OVERLAY_HOLD_MS), None);
+    }
+
+    #[test]
+    fn overlay_skips_blank_lrc_lines_and_bounds_untimed_ones() {
+        let lyrics = Lyrics::decode(record(
+            "",
+            "[00:01.00]First\n[00:04.00]\n[00:30.00]Second\n[01:00.00]Last",
+        ))
+        .unwrap();
+        assert_eq!(lyrics.overlay_line(1_000), Some(0));
+        assert_eq!(lyrics.sung_words(0, 1_000), (0, false));
+        assert_eq!(lyrics.overlay_line(3_999), Some(0));
+        assert_eq!(lyrics.overlay_line(4_000), None, "a blank line is a break");
+        assert_eq!(lyrics.overlay_line(30_000), Some(2));
+        let last_shown = 60_000 + UNTIMED_LINE_MS + OVERLAY_HOLD_MS;
+        assert_eq!(lyrics.overlay_line(last_shown - 1), Some(3));
+        assert_eq!(lyrics.overlay_line(last_shown), None);
+        assert_eq!(lyrics.next_change(4_000), Some(30_000));
+        assert_eq!(lyrics.next_change(60_000), Some(last_shown));
     }
 }

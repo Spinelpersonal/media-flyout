@@ -155,7 +155,7 @@ impl Controller {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         config::{Monitor, Position},
@@ -167,11 +167,11 @@ mod tests {
         WS_EX_TRANSPARENT,
     };
 
-    #[test]
-    fn compact_window_uses_independent_position_and_passive_styles()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let backend = platform::initialize()?;
-        let main = Flyout::new()?;
+    /// Run from `ui::tests`, which owns the process's one native platform.
+    pub(in crate::ui) fn compact_window_uses_independent_position_and_passive_styles(
+        backend: &platform::BackendState,
+        main: &Flyout,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let notification = TrackNotification::new()?;
         let _ = notification.window();
         let native = backend.notification().expect("compact native window");

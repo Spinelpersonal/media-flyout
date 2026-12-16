@@ -176,6 +176,21 @@ struct Fade {
     started: Instant,
     from: u8,
     to: u8,
+    seconds: f32,
+}
+
+/// Alpha fade of the flyout when it cannot slide.
+const FADE_SECONDS: f32 = 0.12;
+/// The lyrics overlay fades more slowly, so lines drift in and out of view.
+const OVERLAY_FADE_SECONDS: f32 = 0.3;
+
+/// What a native window is for. The flyout is created first; secondary
+/// windows are passive: they never take focus and let clicks through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowRole {
+    Flyout,
+    Notification,
+    Overlay,
 }
 
 /// `ACCENT_DISABLED` and `ACCENT_ENABLE_ACRYLICBLURBEHIND` from the
@@ -338,6 +353,9 @@ impl EventLoopProxy for Proxy {
 pub struct BackendState {
     window: RefCell<Option<Rc<NativeWindow>>>,
     notification: RefCell<Weak<NativeWindow>>,
+    overlay: RefCell<Weak<NativeWindow>>,
+    /// Role of the next secondary window Slint asks for.
+    next_role: Cell<WindowRole>,
     shared: Arc<Shared>,
 }
 
@@ -349,22 +367,49 @@ impl BackendState {
     pub(crate) fn notification(&self) -> Option<Rc<NativeWindow>> {
         self.notification.borrow().upgrade()
     }
+
+    pub(crate) fn overlay(&self) -> Option<Rc<NativeWindow>> {
+        self.overlay.borrow().upgrade()
+    }
+
+    /// Run `create` with secondary windows taking `role`. Slint creates a
+    /// component's window on first use, so `create` must touch `window()`.
+    pub(crate) fn with_role<T>(&self, role: WindowRole, create: impl FnOnce() -> T) -> T {
+        let previous = self.next_role.replace(role);
+        let result = create();
+        self.next_role.set(previous);
+        result
+    }
+
+    fn slot(&self, role: WindowRole) -> Option<&RefCell<Weak<NativeWindow>>> {
+        match role {
+            WindowRole::Flyout => None,
+            WindowRole::Notification => Some(&self.notification),
+            WindowRole::Overlay => Some(&self.overlay),
+        }
+    }
 }
 
 struct Backend(Rc<BackendState>);
 
 impl Platform for Backend {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        let notification = self.0.window.borrow().is_some();
-        if notification && self.0.notification().is_some() {
-            return Err("Both flyout windows already exist".into());
-        }
-        let window = NativeWindow::new(self.0.shared.clone(), notification)
-            .map_err(|e| PlatformError::Other(e.to_string()))?;
-        if notification {
-            *self.0.notification.borrow_mut() = Rc::downgrade(&window);
+        let role = if self.0.window.borrow().is_some() {
+            self.0.next_role.get()
         } else {
-            *self.0.window.borrow_mut() = Some(window.clone());
+            WindowRole::Flyout
+        };
+        let slot = self.0.slot(role);
+        if role == WindowRole::Flyout && self.0.window.borrow().is_some()
+            || slot.is_some_and(|slot| slot.borrow().upgrade().is_some())
+        {
+            return Err(format!("The {role:?} window already exists").into());
+        }
+        let window = NativeWindow::new(self.0.shared.clone(), role)
+            .map_err(|e| PlatformError::Other(e.to_string()))?;
+        match slot {
+            Some(slot) => *slot.borrow_mut() = Rc::downgrade(&window),
+            None => *self.0.window.borrow_mut() = Some(window.clone()),
         }
         Ok(window)
     }
@@ -383,8 +428,20 @@ impl Platform for Backend {
         loop {
             slint::platform::update_timers_and_animations();
             let delay = slint::platform::duration_until_next_timer_update();
-            let delay = if window.visible.get() && window.window.has_active_animations() {
-                window.request_redraw();
+            let mut animating = false;
+            for open in [
+                Some(window.clone()),
+                self.0.notification(),
+                self.0.overlay(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|w| w.visible.get() && w.window.has_active_animations())
+            {
+                open.request_redraw();
+                animating = true;
+            }
+            let delay = if animating {
                 Some(
                     delay
                         .unwrap_or(Duration::from_millis(16))
@@ -440,6 +497,8 @@ pub fn initialize() -> Result<Rc<BackendState>, Box<dyn std::error::Error>> {
     let state = Rc::new(BackendState {
         window: RefCell::new(None),
         notification: RefCell::default(),
+        overlay: RefCell::default(),
+        next_role: Cell::new(WindowRole::Notification),
         shared: Arc::new(Shared::default()),
     });
     slint::platform::set_platform(Box::new(Backend(state.clone())))?;
@@ -478,7 +537,7 @@ impl TargetPixel for Bgra {
 }
 
 pub struct NativeWindow {
-    notification: bool,
+    role: WindowRole,
     window: Window,
     renderer: SoftwareRenderer,
     hwnd: Cell<HWND>,
@@ -513,14 +572,14 @@ pub struct NativeWindow {
 }
 
 impl NativeWindow {
-    fn new(shared: Arc<Shared>, notification: bool) -> windows::core::Result<Rc<Self>> {
-        let initial = if notification {
-            PhysicalSize::new(328, 78)
-        } else {
-            PhysicalSize::new(452, 196)
+    fn new(shared: Arc<Shared>, role: WindowRole) -> windows::core::Result<Rc<Self>> {
+        let initial = match role {
+            WindowRole::Flyout => PhysicalSize::new(452, 196),
+            WindowRole::Notification => PhysicalSize::new(328, 78),
+            WindowRole::Overlay => PhysicalSize::new(580, 84),
         };
         let native = Rc::new_cyclic(|weak| Self {
-            notification,
+            role,
             window: Window::new(weak.clone()),
             renderer: SoftwareRenderer::new_with_repaint_buffer_type(
                 RepaintBufferType::ReusedBuffer,
@@ -561,10 +620,10 @@ impl NativeWindow {
         // stable Rc allocation outlives the HWND, and only its UI thread accesses it.
         unsafe {
             let instance = GetModuleHandleW(None)?;
-            let class_name = if notification {
-                w!("MediaFlyoutNotification")
-            } else {
-                w!("MediaFlyoutWindow")
+            let (class_name, title) = match role {
+                WindowRole::Flyout => (w!("MediaFlyoutWindow"), w!("Media Flyout")),
+                WindowRole::Notification => (w!("MediaFlyoutNotification"), w!("Now playing")),
+                WindowRole::Overlay => (w!("MediaFlyoutLyrics"), w!("Lyrics")),
             };
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
@@ -584,17 +643,13 @@ impl NativeWindow {
                 }
             }
             let mut extended_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-            if notification {
+            if role != WindowRole::Flyout {
                 extended_style |= WS_EX_TRANSPARENT;
             }
             let hwnd = CreateWindowExW(
                 extended_style,
                 class_name,
-                if notification {
-                    w!("Now playing")
-                } else {
-                    w!("Media Flyout")
-                },
+                title,
                 WS_POPUP,
                 0,
                 0,
@@ -612,7 +667,7 @@ impl NativeWindow {
                 255,
                 LWA_ALPHA,
             )?;
-            if !notification {
+            if role == WindowRole::Flyout {
                 native
                     .taskbar_created
                     .set(RegisterWindowMessageW(w!("TaskbarCreated")));
@@ -662,10 +717,11 @@ impl NativeWindow {
     }
 
     pub fn configure(&self, settings: &crate::config::Settings) {
-        self.placement
-            .set((settings.position, settings.monitor, settings.margin));
-        self.outside_click.set(settings.dismiss_on_outside_click);
-        if !self.notification {
+        let flyout = self.role == WindowRole::Flyout;
+        if flyout {
+            self.placement
+                .set((settings.position, settings.monitor, settings.margin));
+            self.outside_click.set(settings.dismiss_on_outside_click);
             self.hover_enabled.set(settings.open_on_hover);
             self.sync_hover_timer();
         }
@@ -685,7 +741,7 @@ impl NativeWindow {
         if !self.animation_enabled.get() {
             self.finish_transition();
         }
-        if self.visible.get() {
+        if flyout && self.visible.get() {
             self.position_at_top();
         }
         if !settings.glass.is_on() || high_contrast() {
@@ -944,7 +1000,7 @@ impl NativeWindow {
             self.stop_frame_clock();
             return;
         };
-        let progress = (fade.started.elapsed().as_secs_f32() / 0.12).min(1.0);
+        let progress = (fade.started.elapsed().as_secs_f32() / fade.seconds).min(1.0);
         let eased = 1.0 - (1.0 - progress).powi(3);
         let opacity = (f32::from(fade.from) + (f32::from(fade.to) - f32::from(fade.from)) * eased)
             .round() as u8;
@@ -961,6 +1017,72 @@ impl NativeWindow {
         if progress >= 1.0 {
             self.finish_transition();
         }
+    }
+
+    /// Show or hide a passive window with a slow alpha fade, never
+    /// activating it. Changing direction mid-fade turns around in place.
+    fn fade_passive(&self, visible: bool, was_visible: bool) -> Result<(), PlatformError> {
+        if visible {
+            self.request_redraw();
+        }
+        if was_visible == visible {
+            // Any running fade already heads this way.
+            return Ok(());
+        }
+        let animate = self.animation_enabled.get();
+        if animate {
+            let from = if self.fade.get().is_some() {
+                self.opacity.get()
+            } else if visible {
+                0
+            } else {
+                255
+            };
+            self.fade.set(Some(Fade {
+                started: Instant::now(),
+                from,
+                to: if visible { 255 } else { 0 },
+                seconds: OVERLAY_FADE_SECONDS,
+            }));
+            self.opacity.set(from);
+            // SAFETY: Alpha of our own layered window, set on its owning thread
+            // before it is shown so the first frame is not fully opaque.
+            unsafe {
+                let _ = SetLayeredWindowAttributes(
+                    self.hwnd.get(),
+                    windows::Win32::Foundation::COLORREF(0),
+                    from,
+                    LWA_ALPHA,
+                );
+            }
+        }
+        if visible {
+            // SAFETY: Shows our own window on its owning thread without
+            // activating it or applying the launcher's show command.
+            let shown = unsafe {
+                SetWindowPos(
+                    self.hwnd.get(),
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                )
+            };
+            if let Err(error) = shown {
+                self.visible.set(was_visible);
+                self.finish_transition();
+                return Err(PlatformError::Other(error.to_string()));
+            }
+        }
+        if animate {
+            self.start_transition_clock();
+        } else {
+            // Hides the window when it is no longer visible.
+            self.finish_transition();
+        }
+        Ok(())
     }
 
     fn emit(&self, event: NativeEvent) {
@@ -1084,10 +1206,21 @@ impl NativeWindow {
         monitor: HMONITOR,
         settings: &crate::config::Settings,
     ) {
+        self.place_passive(monitor, settings.notification_position, settings.margin);
+    }
+
+    /// Place a secondary window on `monitor`. Moving to a monitor with a
+    /// different scale resizes the window, so place it again at its new size.
+    pub(crate) fn place_passive(
+        &self,
+        monitor: HMONITOR,
+        position: crate::config::Position,
+        margin: u16,
+    ) {
         let old_size = self.size.get();
-        self.place_on_monitor(monitor, settings.notification_position, settings.margin);
+        self.place_on_monitor(monitor, position, margin);
         if self.size.get() != old_size {
-            self.place_on_monitor(monitor, settings.notification_position, settings.margin);
+            self.place_on_monitor(monitor, position, margin);
         }
     }
 
@@ -1267,7 +1400,10 @@ impl WindowAdapter for NativeWindow {
     }
     fn set_visible(&self, visible: bool) -> Result<(), PlatformError> {
         let was_visible = self.visible.replace(visible);
-        if self.notification {
+        if self.role == WindowRole::Overlay {
+            return self.fade_passive(visible, was_visible);
+        }
+        if self.role == WindowRole::Notification {
             let visibility = if visible {
                 SWP_SHOWWINDOW
             } else {
@@ -1350,6 +1486,7 @@ impl WindowAdapter for NativeWindow {
                     started: Instant::now(),
                     from,
                     to: if visible { 255 } else { 0 },
+                    seconds: FADE_SECONDS,
                 }));
                 self.opacity.set(from);
                 let _ = SetLayeredWindowAttributes(
@@ -1430,7 +1567,7 @@ fn high_contrast() -> bool {
 impl Drop for NativeWindow {
     fn drop(&mut self) {
         self.stop_frame_clock();
-        if !self.notification && !self.hwnd.get().is_invalid() {
+        if self.role == WindowRole::Flyout && !self.hwnd.get().is_invalid() {
             self.shared.hwnd.store(0, Ordering::Release);
         }
         // SAFETY: Clear the borrowed userdata pointer before destroying the window;
@@ -1460,7 +1597,7 @@ unsafe extern "system" fn window_proc(
         let Some(window) = pointer.as_ref() else {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         };
-        if window.notification && message == WM_NCHITTEST {
+        if window.role != WindowRole::Flyout && message == WM_NCHITTEST {
             return LRESULT(HTTRANSPARENT as isize);
         }
         if message == window.taskbar_created.get() && message != 0 {
@@ -1586,7 +1723,7 @@ unsafe extern "system" fn window_proc(
                     scale_factor: scale,
                 });
                 window.resize(size.to_physical(scale));
-                if !window.notification {
+                if window.role == WindowRole::Flyout {
                     let _ = PostMessageW(Some(hwnd), REPOSITION_MESSAGE, WPARAM(0), LPARAM(0));
                 }
             }
@@ -1626,15 +1763,15 @@ unsafe extern "system" fn window_proc(
                 _ => {}
             },
             WM_DISPLAYCHANGE => {
-                if !window.notification && window.visible.get() {
+                if window.role == WindowRole::Flyout && window.visible.get() {
                     window.position_at_top();
                 }
             }
             WM_SETTINGCHANGE => {
-                if !window.notification && window.visible.get() {
+                if window.role == WindowRole::Flyout && window.visible.get() {
                     window.position_at_top();
                 }
-                if !window.notification {
+                if window.role == WindowRole::Flyout {
                     window.emit(NativeEvent::SettingsChanged);
                 }
             }

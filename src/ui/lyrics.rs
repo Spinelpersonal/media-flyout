@@ -99,19 +99,34 @@ impl Controller {
             .set_size(LogicalSize::new(452., if open { 340. } else { 196. }));
     }
 
-    pub(super) fn close_lyrics(&self) {
+    pub(super) fn close_lyrics(self: &Rc<Self>) {
         if !self.flyout.get_lyrics_open() {
             return;
         }
         self.size_for_lyrics(false);
+        self.lyrics.borrow_mut().cursor = None;
+        // The on-screen overlay may still follow the lyrics.
+        self.sync_lyrics();
+    }
+
+    /// Lyrics are looked up while the panel is open or the overlay is on.
+    fn lyrics_wanted(&self) -> bool {
+        self.flyout.get_lyrics_open() || self.overlay_enabled()
+    }
+
+    /// Stop following lyrics: cancel any lookup and forget the song.
+    fn release_lyrics(&self) {
         self.lyric_timer.stop();
         let mut panel = self.lyrics.borrow_mut();
-        if let Some(w) = &panel.worker {
+        if panel.key.take().is_some()
+            && let Some(w) = &panel.worker
+        {
             let _ = w.request.send(None);
         }
-        panel.key = None;
         panel.song = None;
         panel.cursor = None;
+        drop(panel);
+        self.render_overlay(None, None);
     }
 
     fn lyrics_message(&self, text: &str) {
@@ -126,7 +141,9 @@ impl Controller {
             && !track.artist.trim().is_empty()
             && !track.title.trim().is_empty();
         self.flyout.set_lyrics_available(available);
-        if !self.flyout.get_lyrics_open() {
+        if !self.lyrics_wanted() {
+            drop(snapshot);
+            self.release_lyrics();
             return;
         }
         let key = available.then(|| TrackKey {
@@ -199,58 +216,84 @@ impl Controller {
         self.sync_lyric_clock();
     }
 
-    fn sync_lyric_clock(self: &Rc<Self>) {
-        let advancing = self.render_lyrics();
-        if advancing && !self.lyric_timer.running() {
-            let weak = Rc::downgrade(self);
-            self.lyric_timer.start(
-                slint::TimerMode::Repeated,
-                Duration::from_millis(50),
-                move || {
-                    if let Some(c) = weak.upgrade() {
-                        c.render_lyrics();
-                    }
-                },
-            );
-        } else if !advancing {
+    /// Render the panel and overlay, then sleep until the next word or line
+    /// boundary rather than polling. Snapshots re-render on every update.
+    pub(super) fn sync_lyric_clock(self: &Rc<Self>) {
+        let Some(delay) = self.render_lyrics() else {
             self.lyric_timer.stop();
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        self.lyric_timer
+            .start(slint::TimerMode::SingleShot, delay, move || {
+                if let Some(c) = weak.upgrade() {
+                    c.sync_lyric_clock();
+                }
+            });
+    }
+
+    /// Returns how long until the lyrics on show next need updating, or
+    /// `None` when nothing changes until the next media update.
+    fn render_lyrics(&self) -> Option<Duration> {
+        let snapshot = self.latest.borrow();
+        let mut panel = self.lyrics.borrow_mut();
+        let timeline = snapshot.timeline.clone();
+        drop(snapshot);
+        let song = panel.song.clone().filter(|s| !s.lines.is_empty());
+        let ms = timeline
+            .as_ref()
+            .map(|t| t.current_position().as_millis() as u64);
+        if timeline.is_none() {
+            self.flyout.set_lyrics_timed(false);
+            panel.cursor = None;
+        } else if !self.flyout.get_lyrics_open() {
+            panel.cursor = None;
+        } else if let (Some(song), Some(ms)) = (&song, ms) {
+            self.render_panel(&mut panel, song, ms);
+        }
+        drop(panel);
+        let advancing = timeline.as_ref().filter(|t| t.advancing && t.rate() > 0.0);
+        let recheck = self.render_overlay(song.as_ref(), ms.filter(|_| advancing.is_some()));
+        let next = song
+            .zip(ms)
+            .zip(advancing)
+            .and_then(|((song, ms), timeline)| {
+                let wait = song.next_change(ms)? - ms;
+                // Land just after the boundary, not just before it.
+                Some(
+                    Duration::from_millis(wait).div_f64(timeline.rate()) + Duration::from_millis(5),
+                )
+            });
+        match (next, recheck) {
+            (Some(next), Some(recheck)) => Some(next.min(recheck)),
+            (next, recheck) => next.or(recheck),
         }
     }
 
-    fn render_lyrics(&self) -> bool {
-        let snapshot = self.latest.borrow();
-        let mut panel = self.lyrics.borrow_mut();
-        let Some(timeline) = &snapshot.timeline else {
-            self.flyout.set_lyrics_timed(false);
-            panel.cursor = None;
-            return false;
-        };
-        let Some(song) = panel.song.as_ref().filter(|s| !s.lines.is_empty()) else {
-            return false;
-        };
-        let cursor = song.cursor(timeline.current_position().as_millis() as u64);
-        if panel.cursor != Some(cursor) {
-            let (line, word, next) = cursor;
-            let mut before = String::new();
-            let mut active = "";
-            let mut after = String::new();
-            if let Some(line) = line.map(|i| &song.lines[i]) {
-                if let Some(i) = word {
-                    before.extend(line.words[..i].iter().map(|w| w.text.as_str()));
-                    active = &line.words[i].text;
-                    after.extend(line.words[i + 1..].iter().map(|w| w.text.as_str()));
-                } else {
-                    before.clone_from(&line.text);
-                }
-            }
-            self.flyout.set_lyric_before(before.into());
-            self.flyout.set_lyric_word(active.into());
-            self.flyout.set_lyric_after(after.into());
-            self.flyout
-                .set_lyric_next(next.map_or("", |i| song.lines[i].text.as_str()).into());
-            self.flyout.set_lyrics_timed(true);
-            panel.cursor = Some(cursor);
+    fn render_panel(&self, panel: &mut Panel, song: &Lyrics, ms: u64) {
+        let cursor = song.cursor(ms);
+        if panel.cursor == Some(cursor) {
+            return;
         }
-        timeline.advancing
+        let (line, word, next) = cursor;
+        let mut before = String::new();
+        let mut active = "";
+        let mut after = String::new();
+        if let Some(line) = line.map(|i| &song.lines[i]) {
+            if let Some(i) = word {
+                before.extend(line.words[..i].iter().map(|w| w.text.as_str()));
+                active = &line.words[i].text;
+                after.extend(line.words[i + 1..].iter().map(|w| w.text.as_str()));
+            } else {
+                before.clone_from(&line.text);
+            }
+        }
+        self.flyout.set_lyric_before(before.into());
+        self.flyout.set_lyric_word(active.into());
+        self.flyout.set_lyric_after(after.into());
+        self.flyout
+            .set_lyric_next(next.map_or("", |i| song.lines[i].text.as_str()).into());
+        self.flyout.set_lyrics_timed(true);
+        panel.cursor = Some(cursor);
     }
 }

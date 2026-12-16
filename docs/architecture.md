@@ -95,6 +95,32 @@ Before writing, it repeats discovery and checks the session instance ID that
 the UI showed. A new selection or dismissal cancels pending input and releases
 the worker. This path opens no audio stream. [Windows session volume API](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-isimpleaudiovolume)
 
+## Lyrics
+
+The Lyrics panel and the optional on-screen lyrics share one `lrclib` worker
+thread, which looks up a track's title, artist, album and duration on LRCLIB
+and keeps the eight most recent answers for ten minutes. It runs only while the
+panel is open or `lyrics_overlay` is on. Turning both off cancels the pending
+lookup and forgets the song.
+
+Synced lyrics are not polled. After each media snapshot, and at each scheduled
+wake-up, the UI thread renders the panel and overlay from the extrapolated
+playback position, then starts one single-shot timer for the next word or
+line boundary, scaled by the playback rate. Paused playback and tracks without
+synced lyrics schedule nothing.
+
+The overlay is a third native window that, like the track notification, is
+`WS_EX_NOACTIVATE | WS_EX_TRANSPARENT` and returns `HTTRANSPARENT`. It is
+created the first time a line is sung and destroyed when the setting is
+turned off. It shows the latest line to start while it is sung and for 1.5
+seconds after. Line-synced (LRC) lines have no end time, so they count as sung
+for at most ten seconds. Blank lines are instrumental breaks. The window fades
+in and out with a 300 ms layered-window alpha fade. Two text slots crossfade
+inside the card when the line changes. The card's width comes from its text
+size. Its height fits the text and only grows during a track, so the card
+doesn't change size from line to line. While the card is visible and
+full-screen hiding is on, the foreground window is checked every 500 ms.
+
 ## Audio spectrum
 
 When the spectrum is enabled, showing the flyout starts shared-mode WASAPI

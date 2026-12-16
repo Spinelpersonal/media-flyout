@@ -54,6 +54,11 @@ impl Timeline {
             .min(self.duration)
     }
 
+    /// Playback speed while advancing; zero while paused.
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
     pub fn current_position(&self) -> Duration {
         self.position_after(self.observed.elapsed())
     }

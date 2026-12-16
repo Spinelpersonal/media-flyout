@@ -21,6 +21,7 @@ No account connection or Spotify Web API is required.
 - Real GSMTC metadata, artwork, playback state, source, and optional progress.
 - Playback controls can follow the dominant cover colour, use neutral grey, or use a custom hex colour.
 - Open **Lyrics** beside the source selector to follow the current track.
+- Optional on-screen lyrics: the line being sung fades in on a small click-through card and fades out during instrumental breaks and pauses.
 - Previous, play/pause, next, and click/drag seeking that follow the player's capabilities.
 - Shuffle and repeat appear for players that expose those controls and their state to Windows. Repeat cycles through off, all, and one. When on, they show in the control colour with a dot beneath.
 - Automatic selection of playing media, manual session switching, and saved app preferences.
@@ -126,6 +127,14 @@ release or installer is required to build locally.
 Open **Lyrics** while a player is reporting a title and artist. The flyout stays open while you read. Select **Lyrics** again to collapse it, or dismiss the flyout as usual.
 
 While the panel is open, Media Flyout looks up the current recording on [LRCLIB](https://lrclib.net) using its title and artist, with album and duration used for matching when available. Matching word-synced lyrics highlight the current word. Line-synced lyrics show the current and upcoming lines. Plain lyrics scroll, including when the player supplies no usable playback clock. Recent results stay in memory for ten minutes.
+
+#### On-screen lyrics
+
+On-screen lyrics are off by default. In **Open settings**, go to **Lyrics**, enable **Show the line being sung on screen** and choose **Save**. While a track plays, the line being sung appears on a small card, by default at the bottom centre of the screen. With word-synced lyrics, sung words are in the text colour, the word being sung is in the control colour, and the words still to come are dimmed. The next line can show underneath in smaller text. When the line changes, the old line fades out as the new one fades in.
+
+The card fades out during instrumental breaks, when playback pauses, and between tracks. It never takes focus, clicks pass through it, and it uses the flyout's theme and acrylic setting. It stays hidden while the flyout's Lyrics panel is open, while the flyout is open in the same position, and, by default, over full-screen apps. You can choose its position and text size.
+
+This only works for tracks that have synced lyrics on LRCLIB and players that report a playback position to Windows. It uses the same LRCLIB lookup as the Lyrics panel, but for every track you play, including when the flyout is hidden.
 
 ### Listening history
 

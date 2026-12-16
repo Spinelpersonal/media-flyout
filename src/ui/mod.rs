@@ -23,6 +23,7 @@ mod accent;
 mod lyrics;
 mod mixer;
 mod notification;
+mod overlay;
 
 slint::include_modules!();
 
@@ -60,6 +61,9 @@ struct Controller {
     visualizer: RefCell<Option<media::visualizer::Visualizer>>,
     lyrics: RefCell<lyrics::Panel>,
     lyric_timer: slint::Timer,
+    overlay: RefCell<Option<overlay::Overlay>>,
+    /// The overlay failed to open; don't retry until the settings change.
+    overlay_error: Cell<bool>,
     latest: RefCell<Snapshot>,
     seek_target: Cell<Option<(u64, u64)>>,
     seek_fraction: Cell<f64>,
@@ -111,9 +115,12 @@ impl Controller {
         self.sync_progress();
         self.sync_mixer();
         self.sync_visualizer();
+        // The overlay steps aside while the flyout covers or repeats it.
+        self.sync_lyric_clock();
     }
 
-    fn hide(&self) {
+    fn hide(self: &Rc<Self>) {
+        let was_visible = self.flyout.window().is_visible();
         self.flyout.set_pinned(false);
         self.stop_mixer();
         self.stop_visualizer();
@@ -126,6 +133,10 @@ impl Controller {
         self.flyout.set_seeking(false);
         self.seek_target.take();
         let _ = self.flyout.hide();
+        if was_visible {
+            // The overlay may have stepped aside for the flyout.
+            self.sync_lyric_clock();
+        }
     }
 
     fn toggle(self: &Rc<Self>) {
@@ -265,6 +276,7 @@ impl Controller {
             NativeEvent::OutsideClick => self.flyout.invoke_outside_click(),
             NativeEvent::Exit => {
                 self.hide();
+                self.close_overlay();
                 self.native.finish_transition();
                 let _ = slint::quit_event_loop();
             }
@@ -323,6 +335,7 @@ impl Controller {
         if let Some(popup) = self.notification.borrow().as_ref() {
             popup.set_theme(light, &self.config.borrow().settings);
         }
+        self.configure_overlay();
         self.update_accent();
     }
 
@@ -336,17 +349,21 @@ impl Controller {
         self.flyout.set_glass_active(active);
     }
 
-    fn update_accent(&self) {
-        let color = self
-            .artwork
+    /// Dominant colour of the current album artwork, if any.
+    fn cover_color(&self) -> Option<[u8; 3]> {
+        self.artwork
             .borrow()
             .as_ref()
-            .and_then(|art| art.dominant_color);
+            .and_then(|art| art.dominant_color)
+    }
+
+    fn update_accent(&self) {
         accent::apply(
             &self.flyout.global::<Palette>(),
             &self.config.borrow().settings,
-            color,
+            self.cover_color(),
         );
+        self.update_overlay_accent();
     }
 
     fn update_tooltip(&self) {
@@ -712,6 +729,8 @@ fn run_with_launch(
         visualizer: RefCell::default(),
         lyrics: RefCell::default(),
         lyric_timer: slint::Timer::default(),
+        overlay: RefCell::default(),
+        overlay_error: Cell::new(false),
         latest: RefCell::new(Snapshot::default()),
         seek_target: Cell::new(None),
         seek_fraction: Cell::new(0.0),
@@ -928,6 +947,8 @@ fn run_with_launch(
     let event_loop_result = slint::run_event_loop_until_quit();
     controller.hide_notification();
     controller.hide();
+    controller.close_overlay();
+    controller.lyric_timer.stop();
     controller.native.finish_transition();
     controller.history.set_enabled(false)?;
     controller.service.borrow_mut().take();
@@ -1036,4 +1057,20 @@ fn present(flyout: &Flyout, snapshot: &Snapshot) {
         Some(media::RepeatMode::One) => RepeatState::One,
     });
     flyout.set_status(snapshot.status.as_deref().unwrap_or_default().into());
+}
+
+#[cfg(test)]
+mod tests {
+    /// Slint allows one native platform per process, so the native windows
+    /// are checked together: the track notification, then the lyrics overlay
+    /// beside it.
+    #[test]
+    fn secondary_windows_are_passive_and_independent() -> Result<(), Box<dyn std::error::Error>> {
+        let backend = crate::platform::initialize()?;
+        let main = super::Flyout::new()?;
+        super::notification::tests::compact_window_uses_independent_position_and_passive_styles(
+            &backend, &main,
+        )?;
+        super::overlay::tests::passive_window_fades_in_swaps_lines_and_fades_out(&backend, &main)
+    }
 }

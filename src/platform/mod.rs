@@ -12,7 +12,7 @@ mod welcome;
 pub(crate) use history_dialog::{open_history, refresh_history};
 pub(crate) use instance::activate_existing;
 pub use instance::{Instance, request_exit, request_reload};
-pub use native::{BackendState, NativeEvent, NativeWindow, initialize};
+pub use native::{BackendState, NativeEvent, NativeWindow, WindowRole, initialize};
 pub(crate) use settings::is_legacy_startup;
 pub use settings::{autostart, icon_font, show_error, system_light_theme};
 pub use settings_dialog::open_settings;

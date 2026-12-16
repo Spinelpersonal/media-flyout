@@ -117,7 +117,7 @@ struct Section {
 }
 
 /// Sidebar entries, in order.
-const PAGES: &[&str] = &["General", "Media", "Appearance", "Notifications"];
+const PAGES: &[&str] = &["General", "Media", "Appearance", "Notifications", "Lyrics"];
 
 const POSITIONS: &[(&str, &str)] = &[
     ("Top centre", "top-center"),
@@ -298,6 +298,37 @@ const SECTIONS: &[Section] = &[
             ),
         ],
     },
+    Section {
+        title: "On-screen lyrics",
+        page: 4,
+        fields: &[
+            field(
+                "lyrics_overlay",
+                "Show the line being sung on screen",
+                Kind::Check,
+            ),
+            field(
+                "lyrics_overlay_position",
+                "Position",
+                Kind::Choice(POSITIONS),
+            ),
+            field(
+                "lyrics_overlay_size",
+                "Text size",
+                Kind::Choice(&[("Small", "small"), ("Medium", "medium"), ("Large", "large")]),
+            ),
+            field(
+                "lyrics_overlay_next_line",
+                "Show the next line underneath",
+                Kind::Check,
+            ),
+            field(
+                "lyrics_overlay_hide_fullscreen",
+                "Hide over full-screen apps",
+                Kind::Check,
+            ),
+        ],
+    },
 ];
 
 /// Settings that only apply while another setting has a given value.
@@ -313,6 +344,10 @@ const DEPENDENCIES: &[(&str, &str, &str)] = &[
     ),
     ("discord_skip_spotify", "discord_presence", "true"),
     ("discord_covers", "discord_presence", "true"),
+    ("lyrics_overlay_position", "lyrics_overlay", "true"),
+    ("lyrics_overlay_size", "lyrics_overlay", "true"),
+    ("lyrics_overlay_next_line", "lyrics_overlay", "true"),
+    ("lyrics_overlay_hide_fullscreen", "lyrics_overlay", "true"),
 ];
 
 fn initial(s: &Settings, key: &str) -> Value {
@@ -372,6 +407,11 @@ fn initial(s: &Settings, key: &str) -> Value {
         "discord_presence" => Value::Flag(s.discord_presence),
         "discord_skip_spotify" => Value::Flag(s.discord_skip_spotify),
         "discord_covers" => Value::Flag(s.discord_covers),
+        "lyrics_overlay" => Value::Flag(s.lyrics_overlay),
+        "lyrics_overlay_position" => position(s.lyrics_overlay_position),
+        "lyrics_overlay_size" => text(s.lyrics_overlay_size.name()),
+        "lyrics_overlay_next_line" => Value::Flag(s.lyrics_overlay_next_line),
+        "lyrics_overlay_hide_fullscreen" => Value::Flag(s.lyrics_overlay_hide_fullscreen),
         _ => unreachable!("unknown settings field {key}"),
     }
 }

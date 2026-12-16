@@ -38,6 +38,15 @@ notification_seconds = 4 # 1–60
 notification_position = "bottom-right" # same choices as position
 notification_hide_fullscreen = true
 
+# Show the current line of synced lyrics on screen while a track plays. It fades
+# in as a line is sung and out during instrumental breaks and pauses. Like the
+# Lyrics panel, this looks up each track's title and artist on LRCLIB.
+lyrics_overlay = false
+lyrics_overlay_position = "bottom-center" # same choices as position
+lyrics_overlay_size = "medium" # small, medium, or large
+lyrics_overlay_next_line = true # show the upcoming line underneath
+lyrics_overlay_hide_fullscreen = true
+
 # Set to 0 to keep the flyout open until explicitly dismissed.
 dismiss_after_seconds = 10
 dismiss_on_outside_click = true

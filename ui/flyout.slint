@@ -697,3 +697,108 @@ export component TrackNotification inherits Window {
         }
     }
 }
+
+/// One lyric line in the overlay, with the next line under it.
+export struct LyricSlot {
+    // Words already sung, the word being sung, and the words still to come.
+    // Lines without word timings are entirely in `sung`.
+    sung: string,
+    word: string,
+    rest: string,
+    next: string,
+}
+
+/// A line of the overlay. Two of these swap places when the line changes,
+/// so the old line fades out while the new one fades in.
+component LyricLine inherits Rectangle {
+    in property <LyricSlot> line;
+    in property <bool> active;
+    in property <length> line-size;
+    in property <length> next-size;
+    in property <bool> show-next;
+    // Laid out by hand rather than with a layout and `if`, so the height is
+    // right as soon as the text changes, before the line is first drawn.
+    private property <bool> has-next: show-next && line.next != "";
+    private property <length> gap: round(line-size * 0.2 / 1px) * 1px;
+    out property <length> content-height: current.preferred-height + (has-next ? gap + upcoming.preferred-height : 0px);
+    opacity: active ? 1 : 0;
+    animate opacity { duration: Style.motion ? 240ms : 0ms; easing: ease-out; }
+
+    current := StyledText {
+        x: 0px;
+        y: (root.height - root.content-height) / 2;
+        width: root.width;
+        height: self.preferred-height;
+        text: @markdown("<font color=\"\{Palette.text}\">\{root.line.sung}</font><font color=\"\{Palette.accent-text}\">**\{root.line.word}**</font><font color=\"\{Palette.muted}\">\{root.line.rest}</font>");
+        default-font-size: root.line-size;
+        default-color: Palette.text;
+        horizontal-alignment: center;
+        max-lines: 2;
+    }
+    upcoming := Text {
+        x: 0px;
+        y: current.y + current.height + root.gap;
+        width: root.width;
+        height: self.preferred-height;
+        visible: root.has-next;
+        text: root.line.next;
+        color: Palette.muted;
+        font-size: root.next-size;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+/// On-screen lyrics: the line being sung, karaoke style, on a small card.
+export component LyricOverlay inherits Window {
+    title: "Lyrics";
+    no-frame: true;
+    background: glass-active ? transparent : Palette.surface;
+    default-font-family: "Segoe UI";
+    default-font-weight: 600;
+    in property <bool> glass-active: false;
+    in property <LyricSlot> first;
+    in property <LyricSlot> second;
+    // Which slot is on show; the other one fades out.
+    in property <bool> second-active: false;
+    in property <length> line-size: 20px;
+    in property <bool> show-next: true;
+    private property <length> next-size: round(line-size * 0.7 / 1px) * 1px;
+    private property <length> padding-x: line-size;
+    private property <length> padding-y: round(line-size * 0.6 / 1px) * 1px;
+    // Height the card needs for the line on show; the native window follows it.
+    out property <length> content-height: (second-active ? second-line.content-height : first-line.content-height) + 2 * padding-y;
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        // Matches the flyout card: with acrylic, Windows rounds the window itself.
+        border-radius: root.glass-active ? 8px : 16px;
+        border-width: root.glass-active ? 0px : 1px;
+        border-color: Palette.border;
+        background: root.glass-active ? transparent : Palette.surface;
+
+        first-line := LyricLine {
+            x: root.padding-x;
+            y: root.padding-y;
+            width: parent.width - 2 * root.padding-x;
+            height: parent.height - 2 * root.padding-y;
+            line: root.first;
+            active: !root.second-active;
+            line-size: root.line-size;
+            next-size: root.next-size;
+            show-next: root.show-next;
+        }
+        second-line := LyricLine {
+            x: root.padding-x;
+            y: root.padding-y;
+            width: parent.width - 2 * root.padding-x;
+            height: parent.height - 2 * root.padding-y;
+            line: root.second;
+            active: root.second-active;
+            line-size: root.line-size;
+            next-size: root.next-size;
+            show-next: root.show-next;
+        }
+    }
+}
