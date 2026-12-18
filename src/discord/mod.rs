@@ -39,6 +39,8 @@ const ICONS: &[(&str, &str)] = &[
     ("zenbrowser", "zen"),
     ("helium", "helium"),
     ("chrome", "chrome"),
+    ("firefox", "firefox"),
+    ("tidal", "tidal"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -472,7 +474,10 @@ mod tests {
             ("Helium", "Helium", Some("helium")),
             ("Chrome", "Chrome", Some("chrome")),
             ("Chrome._crx_abc", "YouTube", Some("chrome")),
-            ("TIDAL.exe", "TIDAL", None),
+            ("TIDAL.exe", "TIDAL", Some("tidal")),
+            ("308046B0AF4A39CB", "Firefox", Some("firefox")),
+            ("firefox.exe", "Firefox", Some("firefox")),
+            ("vlc.exe", "VLC media player", None),
             ("notspotify.exe", "notspotify", None),
         ] {
             assert_eq!(icon(app_id, name), expected, "{app_id}");
